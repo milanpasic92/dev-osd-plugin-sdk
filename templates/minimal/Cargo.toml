@@ -1,0 +1,19 @@
+[package]
+name = "__PLUGIN_ID__"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "A DevOsd plugin"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+devosd = __SDK_DEPENDENCY__
+
+[workspace]
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
