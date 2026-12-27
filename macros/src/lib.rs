@@ -11,6 +11,7 @@
 use proc_macro::TokenStream;
 use proc_macro2::{Literal, Span, TokenStream as TokenStream2};
 use quote::quote;
+use dev_osd_plugin_sdk_manifest::{SettingField, SettingOption, SettingType};
 use serde_json::Value;
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
@@ -61,6 +62,50 @@ impl Kind {
             Kind::List => "list",
         }
     }
+
+    fn setting_type(self) -> SettingType {
+        match self {
+            Kind::String => SettingType::String,
+            Kind::Secret => SettingType::Secret,
+            Kind::Bool => SettingType::Bool,
+            Kind::Number => SettingType::Number,
+            Kind::Select => SettingType::Select,
+            Kind::Multiselect => SettingType::Multiselect,
+            Kind::List => SettingType::List,
+        }
+    }
+}
+
+fn set_plugin_attr<T>(
+    slot: &mut Option<T>,
+    value: T,
+    span: Span,
+    name: &str,
+) -> syn::Result<()> {
+    if slot.is_some() {
+        return Err(syn::Error::new(
+            span,
+            format!("duplicate plugin attribute '{name}'"),
+        ));
+    }
+    *slot = Some(value);
+    Ok(())
+}
+
+fn set_setting_attr<T>(
+    slot: &mut Option<T>,
+    value: T,
+    span: Span,
+    name: &str,
+) -> syn::Result<()> {
+    if slot.is_some() {
+        return Err(syn::Error::new(
+            span,
+            format!("duplicate setting attribute '{name}'"),
+        ));
+    }
+    *slot = Some(value);
+    Ok(())
 }
 
 struct SettingDef {
@@ -91,7 +136,7 @@ impl Parse for SettingDef {
 
         let mut key: Option<(String, Span)> = None;
         let mut label: Option<(String, Span)> = None;
-        let mut required = false;
+        let mut required: Option<bool> = None;
         let mut default: Option<(Value, Span)> = None;
         let mut options: Option<(Vec<(String, String)>, Span)> = None;
         let mut description: Option<(String, Span)> = None;
@@ -102,24 +147,35 @@ impl Parse for SettingDef {
             let attr_span = name.span();
             match name.to_string().as_str() {
                 "required" => {
-                    if content.peek(Token![=]) {
+                    if required.is_some() {
+                        return Err(syn::Error::new(
+                            attr_span,
+                            "duplicate setting attribute 'required'",
+                        ));
+                    }
+                    let value = if content.peek(Token![=]) {
                         content.parse::<Token![=]>()?;
                         let lit: LitBool = content.parse()?;
-                        required = lit.value();
+                        lit.value()
                     } else {
-                        required = true;
-                    }
+                        true
+                    };
+                    required = Some(value);
                 }
                 "key" | "label" | "description" | "placeholder" => {
                     content.parse::<Token![=]>()?;
                     let lit: LitStr = content.parse()?;
-                    let value = lit.value();
-                    let value_span = lit.span();
-                    match name.to_string().as_str() {
-                        "key" => key = Some((value, value_span)),
-                        "label" => label = Some((value, value_span)),
-                        "description" => description = Some((value, value_span)),
-                        "placeholder" => placeholder = Some((value, value_span)),
+                    let value = (lit.value(), lit.span());
+                    let name = name.to_string();
+                    match name.as_str() {
+                        "key" => set_setting_attr(&mut key, value, attr_span, "key")?,
+                        "label" => set_setting_attr(&mut label, value, attr_span, "label")?,
+                        "description" => {
+                            set_setting_attr(&mut description, value, attr_span, "description")?
+                        }
+                        "placeholder" => {
+                            set_setting_attr(&mut placeholder, value, attr_span, "placeholder")?
+                        }
                         _ => unreachable!(),
                     }
                 }
@@ -130,11 +186,23 @@ impl Parse for SettingDef {
                             "secret settings must not have a default",
                         ));
                     }
+                    if default.is_some() {
+                        return Err(syn::Error::new(
+                            attr_span,
+                            "duplicate setting attribute 'default'",
+                        ));
+                    }
                     content.parse::<Token![=]>()?;
                     let value = parse_default(&content, kind, attr_span)?;
                     default = Some((value, attr_span));
                 }
                 "options" => {
+                    if options.is_some() {
+                        return Err(syn::Error::new(
+                            attr_span,
+                            "duplicate setting attribute 'options'",
+                        ));
+                    }
                     content.parse::<Token![=]>()?;
                     let parsed = parse_options(&content, attr_span)?;
                     options = Some((parsed, attr_span));
@@ -157,6 +225,7 @@ impl Parse for SettingDef {
         let (label, label_span) = label.ok_or_else(|| {
             syn::Error::new(span, format!("{} setting requires label = \"...\"", kind.as_str()))
         })?;
+        let required = required.unwrap_or(false);
 
         Ok(SettingDef {
             kind,
@@ -303,46 +372,61 @@ impl Parse for PluginArgs {
         let mut refresh_seconds = None;
         let mut section_title = None;
         let mut section_max_rows = None;
-        let mut http = Vec::new();
-        let mut secrets = Vec::new();
-        let mut settings = Vec::new();
+        let mut http: Option<Vec<(String, Span)>> = None;
+        let mut secrets: Option<Vec<(String, Span)>> = None;
+        let mut settings: Option<Vec<SettingDef>> = None;
+        let mut seen_section = false;
 
         while !input.is_empty() {
             let attr: Ident = input.parse()?;
             let attr_span = attr.span();
-            match attr.to_string().as_str() {
+            let attr_name = attr.to_string();
+            match attr_name.as_str() {
                 "id" | "name" | "description" | "author" | "license" | "homepage"
                 | "api_version" => {
                     input.parse::<Token![=]>()?;
                     let lit: LitStr = input.parse()?;
                     let value = (lit.value(), lit.span());
-                    match attr.to_string().as_str() {
-                        "id" => id = Some(value),
-                        "name" => name = Some(value),
-                        "description" => description = Some(value),
-                        "author" => author = Some(value),
-                        "license" => license = Some(value),
-                        "homepage" => homepage = Some(value),
-                        "api_version" => api_version = Some(value),
+                    match attr_name.as_str() {
+                        "id" => set_plugin_attr(&mut id, value, attr_span, "id")?,
+                        "name" => set_plugin_attr(&mut name, value, attr_span, "name")?,
+                        "description" => {
+                            set_plugin_attr(&mut description, value, attr_span, "description")?
+                        }
+                        "author" => {
+                            set_plugin_attr(&mut author, value, attr_span, "author")?
+                        }
+                        "license" => {
+                            set_plugin_attr(&mut license, value, attr_span, "license")?
+                        }
+                        "homepage" => {
+                            set_plugin_attr(&mut homepage, value, attr_span, "homepage")?
+                        }
+                        "api_version" => {
+                            set_plugin_attr(&mut api_version, value, attr_span, "api_version")?
+                        }
                         _ => unreachable!(),
                     }
                 }
                 "refresh_seconds" => {
                     input.parse::<Token![=]>()?;
                     let lit: LitInt = input.parse()?;
-                    refresh_seconds = Some((lit.base10_parse::<u64>()?, lit.span()));
+                    set_plugin_attr(
+                        &mut refresh_seconds,
+                        (lit.base10_parse::<u64>()?, lit.span()),
+                        attr_span,
+                        "refresh_seconds",
+                    )?;
                 }
                 "http" => {
                     input.parse::<Token![=]>()?;
-                    for item in parse_str_list(&input)? {
-                        http.push(item);
-                    }
+                    let items = parse_str_list(&input)?;
+                    set_plugin_attr(&mut http, items, attr_span, "http")?;
                 }
                 "secrets" => {
                     input.parse::<Token![=]>()?;
-                    for item in parse_str_list(&input)? {
-                        secrets.push(item);
-                    }
+                    let items = parse_str_list(&input)?;
+                    set_plugin_attr(&mut secrets, items, attr_span, "secrets")?;
                 }
                 "settings" => {
                     input.parse::<Token![=]>()?;
@@ -350,27 +434,52 @@ impl Parse for PluginArgs {
                     bracketed!(content in input);
                     let items: Punctuated<SettingDef, Token![,]> =
                         content.parse_terminated(SettingDef::parse, Token![,])?;
-                    settings.extend(items);
+                    set_plugin_attr(
+                        &mut settings,
+                        items.into_iter().collect(),
+                        attr_span,
+                        "settings",
+                    )?;
                 }
                 "section" => {
+                    if seen_section {
+                        return Err(syn::Error::new(
+                            attr_span,
+                            "duplicate plugin attribute 'section'",
+                        ));
+                    }
+                    seen_section = true;
                     let content;
                     parenthesized!(content in input);
                     while !content.is_empty() {
                         let field: Ident = content.parse()?;
+                        let field_span = field.span();
                         content.parse::<Token![=]>()?;
                         match field.to_string().as_str() {
                             "title" => {
                                 let lit: LitStr = content.parse()?;
+                                if section_title.is_some() {
+                                    return Err(syn::Error::new(
+                                        field_span,
+                                        "duplicate section attribute 'title'",
+                                    ));
+                                }
                                 section_title = Some((lit.value(), lit.span()));
                             }
                             "max_rows" => {
                                 let lit: LitInt = content.parse()?;
+                                if section_max_rows.is_some() {
+                                    return Err(syn::Error::new(
+                                        field_span,
+                                        "duplicate section attribute 'max_rows'",
+                                    ));
+                                }
                                 section_max_rows =
                                     Some((lit.base10_parse::<u64>()?, lit.span()));
                             }
                             other => {
                                 return Err(syn::Error::new(
-                                    field.span(),
+                                    field_span,
                                     format!(
                                         "unknown section attribute '{other}' (expected title, max_rows)"
                                     ),
@@ -429,9 +538,9 @@ impl Parse for PluginArgs {
             refresh_seconds,
             section_title,
             section_max_rows,
-            http,
-            secrets,
-            settings,
+            http: http.unwrap_or_default(),
+            secrets: secrets.unwrap_or_default(),
+            settings: settings.unwrap_or_default(),
         })
     }
 }
@@ -491,7 +600,46 @@ fn is_hostname(value: &str) -> bool {
     })
 }
 
-fn validate_args(args: &PluginArgs) -> syn::Result<String> {
+fn setting_to_field(setting: &SettingDef) -> SettingField {
+    SettingField {
+        key: setting.key.clone(),
+        label: setting.label.clone(),
+        ty: setting.kind.setting_type(),
+        required: setting.required,
+        default: setting.default.clone(),
+        options: setting.options.as_ref().map(|options| {
+            options
+                .iter()
+                .map(|(value, label)| SettingOption::new(value, label))
+                .collect()
+        }),
+        description: setting.description.clone(),
+        placeholder: setting.placeholder.clone(),
+    }
+}
+
+fn setting_error_span(setting: &SettingDef, message: &str) -> Span {
+    if message.contains(": key ") {
+        setting.key_span
+    } else if message.contains(": label ") {
+        setting.label_span
+    } else if message.contains(": description ") {
+        setting.description_span.unwrap_or(setting.span)
+    } else if message.contains(": placeholder ") {
+        setting.placeholder_span.unwrap_or(setting.span)
+    } else if message.contains(": option ")
+        || message.contains("fields require non-empty options")
+        || message.contains("options are only allowed")
+    {
+        setting.options_span.unwrap_or(setting.span)
+    } else if message.contains("default") {
+        setting.default_span.unwrap_or(setting.span)
+    } else {
+        setting.span
+    }
+}
+
+fn validate_args(args: &PluginArgs, version: &str) -> syn::Result<String> {
     if !is_kebab_id(&args.id) {
         return Err(syn::Error::new(
             args.id_span,
@@ -612,13 +760,11 @@ fn validate_args(args: &PluginArgs) -> syn::Result<String> {
 
     let mut keys: Vec<&str> = Vec::new();
     for setting in &args.settings {
-        if !is_key_like(&setting.key) {
+        let field = setting_to_field(setting);
+        if let Err(message) = field.validate() {
             return Err(syn::Error::new(
-                setting.key_span,
-                format!(
-                    "setting key '{}' must match ^[a-z0-9][a-z0-9_-]*$ (1-64 chars)",
-                    setting.key
-                ),
+                setting_error_span(setting, &message),
+                message,
             ));
         }
         if keys.contains(&setting.key.as_str()) {
@@ -628,101 +774,7 @@ fn validate_args(args: &PluginArgs) -> syn::Result<String> {
             ));
         }
         keys.push(&setting.key);
-        if setting.label.is_empty() || chars_len(&setting.label) > 120 {
-            return Err(syn::Error::new(
-                setting.label_span,
-                format!("setting '{}': label must be 1-120 characters", setting.key),
-            ));
-        }
-        if let Some(description) = &setting.description {
-            if chars_len(description) > 500 {
-                return Err(syn::Error::new(
-                    setting.description_span.unwrap_or(setting.span),
-                    format!(
-                        "setting '{}': description must be at most 500 characters",
-                        setting.key
-                    ),
-                ));
-            }
-        }
-        if let Some(placeholder) = &setting.placeholder {
-            if chars_len(placeholder) > 120 {
-                return Err(syn::Error::new(
-                    setting.placeholder_span.unwrap_or(setting.span),
-                    format!(
-                        "setting '{}': placeholder must be at most 120 characters",
-                        setting.key
-                    ),
-                ));
-            }
-        }
-        let needs_options = matches!(setting.kind, Kind::Select | Kind::Multiselect);
-        match (&setting.options, needs_options) {
-            (None, true) => {
-                return Err(syn::Error::new(
-                    setting.span,
-                    format!(
-                        "setting '{}': {} fields require options = [(\"value\", \"label\"), ...]",
-                        setting.key,
-                        setting.kind.as_str()
-                    ),
-                ));
-            }
-            (Some(options), _) => {
-                if !needs_options {
-                    return Err(syn::Error::new(
-                        setting.options_span.unwrap_or(setting.span),
-                        format!(
-                            "setting '{}': options are only allowed for select/multiselect fields",
-                            setting.key
-                        ),
-                    ));
-                }
-                for (value, label) in options {
-                    if value.is_empty()
-                        || chars_len(value) > 120
-                        || label.is_empty()
-                        || chars_len(label) > 120
-                    {
-                        return Err(syn::Error::new(
-                            setting.options_span.unwrap_or(setting.span),
-                            format!(
-                                "setting '{}': option value and label must be 1-120 characters",
-                                setting.key
-                            ),
-                        ));
-                    }
-                }
-                if setting.kind == Kind::Select {
-                    if let Some(Value::String(default)) = &setting.default {
-                        if !options.iter().any(|(value, _)| value == default) {
-                            return Err(syn::Error::new(
-                                setting.default_span.unwrap_or(setting.span),
-                                format!(
-                                    "setting '{}': default '{default}' is not one of the select options",
-                                    setting.key
-                                ),
-                            ));
-                        }
-                    }
-                }
-            }
-            (None, false) => {}
-        }
-        if setting.kind == Kind::Secret && setting.default.is_some() {
-            return Err(syn::Error::new(
-                setting.default_span.unwrap_or(setting.span),
-                format!("setting '{}': secret fields must not have a default", setting.key),
-            ));
-        }
     }
-
-    let version = std::env::var("CARGO_PKG_VERSION").map_err(|_| {
-        syn::Error::new(
-            Span::call_site(),
-            "CARGO_PKG_VERSION is not set; cannot determine plugin version",
-        )
-    })?;
 
     let settings_json = args
         .settings
@@ -793,7 +845,7 @@ fn validate_args(args: &PluginArgs) -> syn::Result<String> {
         "{{\"id\":{},\"name\":{},\"version\":{},\"apiVersion\":{},\"description\":{},\"author\":{},\"license\":{},\"homepage\":{},\"entry\":\"plugin.wasm\"{},\"capabilities\":{{\"http\":[{}],\"secrets\":[{}]}},\"settings\":[{}],\"section\":{{\"title\":{},\"maxRows\":{}}}}}",
         jstr(&args.id),
         jstr(&args.name),
-        jstr(&version),
+        jstr(version),
         jstr(&args.api_version),
         jstr(&args.description),
         jstr(&args.author),
@@ -873,7 +925,13 @@ fn expand(args: PluginArgs, fetch_fn: ItemFn) -> syn::Result<TokenStream2> {
         ));
     }
 
-    let manifest = validate_args(&args)?;
+    let version = std::env::var("CARGO_PKG_VERSION").map_err(|_| {
+        syn::Error::new(
+            Span::call_site(),
+            "CARGO_PKG_VERSION is not set; cannot determine plugin version",
+        )
+    })?;
+    let manifest = validate_args(&args, &version)?;
     let max_rows = args
         .section_max_rows
         .map(|(rows, _)| rows)
@@ -923,4 +981,143 @@ fn expand(args: PluginArgs, fetch_fn: ItemFn) -> syn::Result<TokenStream2> {
             )
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BASE: &str = r#"id = "demo", name = "Demo", description = "Demo plugin", author = "tester", license = "MIT", homepage = "https://example.com/demo", api_version = "^1.0.0", refresh_seconds = 60, section(title = "Demo", max_rows = 5), settings = []"#;
+
+    fn parse_args(text: &str) -> syn::Result<PluginArgs> {
+        syn::parse_str(text)
+    }
+
+    fn parse_err(text: &str) -> String {
+        match parse_args(text) {
+            Ok(_) => panic!("expected attribute parse error"),
+            Err(err) => err.to_string(),
+        }
+    }
+
+    fn manifest_for(text: &str) -> syn::Result<String> {
+        let args = parse_args(text)?;
+        validate_args(&args, "1.0.0")
+    }
+
+    fn manifest_err(text: &str) -> String {
+        match manifest_for(text) {
+            Ok(_) => panic!("expected validation error"),
+            Err(err) => err.to_string(),
+        }
+    }
+
+    #[test]
+    fn accepts_valid_args_and_renders_manifest() {
+        let manifest = manifest_for(BASE).unwrap();
+        assert!(manifest.contains("\"id\":\"demo\""));
+        assert!(manifest.contains("\"version\":\"1.0.0\""));
+    }
+
+    #[test]
+    fn rejects_bad_id_pattern() {
+        let attr = BASE.replace("id = \"demo\"", "id = \"Bad_ID\"");
+        assert!(manifest_err(&attr).contains("id must be lowercase kebab-case"));
+    }
+
+    #[test]
+    fn rejects_duplicate_setting_keys() {
+        let attr = BASE.replace(
+            "settings = []",
+            r#"settings = [string(key = "same", label = "One"), string(key = "same", label = "Two")]"#,
+        );
+        assert!(manifest_err(&attr).contains("duplicate setting key 'same'"));
+    }
+
+    #[test]
+    fn rejects_secret_with_default() {
+        let attr = BASE.replace(
+            "settings = []",
+            r#"settings = [secret(key = "token", label = "Token", default = "oops")]"#,
+        );
+        assert!(parse_err(&attr).contains("secret settings must not have a default"));
+    }
+
+    #[test]
+    fn rejects_refresh_seconds_below_ten() {
+        let attr = BASE.replace("refresh_seconds = 60", "refresh_seconds = 5");
+        assert!(manifest_err(&attr).contains("refresh_seconds must be >= 10 (got 5)"));
+    }
+
+    #[test]
+    fn rejects_section_max_rows_out_of_range() {
+        let attr = BASE.replace("max_rows = 5", "max_rows = 65");
+        assert!(manifest_err(&attr).contains("section max_rows must be between 1 and 64"));
+    }
+
+    #[test]
+    fn rejects_homepage_with_whitespace() {
+        let attr = BASE.replace(
+            "homepage = \"https://example.com/demo\"",
+            "homepage = \"https://example.com/my plugin\"",
+        );
+        assert!(manifest_err(&attr).contains("homepage must be an https:// URL without whitespace"));
+    }
+
+    #[test]
+    fn rejects_select_default_not_in_options() {
+        let attr = BASE.replace(
+            "settings = []",
+            r#"settings = [select(key = "mode", label = "Mode", options = [("open", "Open")], default = "closed")]"#,
+        );
+        assert!(manifest_err(&attr).contains("default 'closed' is not one of the select options"));
+    }
+
+    #[test]
+    fn rejects_duplicate_plugin_and_setting_attributes() {
+        let attr = BASE.replace("id = \"demo\"", "id = \"demo\", id = \"other\"");
+        assert!(parse_err(&attr).contains("duplicate plugin attribute 'id'"));
+
+        let attr = BASE.replace(
+            "settings = []",
+            r#"settings = [string(key = "a", key = "b", label = "A")]"#,
+        );
+        assert!(parse_err(&attr).contains("duplicate setting attribute 'key'"));
+
+        let attr = BASE.replace(
+            "settings = []",
+            r#"settings = [string(key = "a", label = "A", label = "B")]"#,
+        );
+        assert!(parse_err(&attr).contains("duplicate setting attribute 'label'"));
+    }
+
+    #[test]
+    fn macro_and_setting_field_validation_agree() {
+        let attr = BASE.replace(
+            "settings = []",
+            r#"settings = [select(key = "mode", label = "Mode", options = [("open", "Open")], default = "closed")]"#,
+        );
+        let macro_error = manifest_err(&attr);
+        let field_error = SettingField::new("mode", "Mode", SettingType::Select)
+            .with_default("closed")
+            .with_options(vec![SettingOption::new("open", "Open")])
+            .validate()
+            .unwrap_err();
+        assert_eq!(macro_error, field_error);
+
+        let long_value = "x".repeat(121);
+        let attr = BASE.replace(
+            "settings = []",
+            &format!(
+                r#"settings = [select(key = "mode", label = "Mode", options = [("{}", "Long")])]"#,
+                long_value
+            ),
+        );
+        let macro_error = manifest_err(&attr);
+        let field_error = SettingField::new("mode", "Mode", SettingType::Select)
+            .with_options(vec![SettingOption::new(long_value, "Long")])
+            .validate()
+            .unwrap_err();
+        assert_eq!(macro_error, field_error);
+    }
 }

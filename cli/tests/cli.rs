@@ -16,11 +16,16 @@ fn repo_root() -> PathBuf {
 }
 
 fn run_in(dir: &Path, args: &[&str]) -> Output {
-    Command::new(bin())
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .expect("failed to run cargo-devosd")
+    run_in_env(dir, args, &[])
+}
+
+fn run_in_env(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
+    let mut command = Command::new(bin());
+    command.args(args).current_dir(dir);
+    for (key, value) in envs {
+        command.env(key, value);
+    }
+    command.output().expect("failed to run cargo-devosd")
 }
 
 fn valid_manifest() -> Value {
@@ -136,6 +141,22 @@ fn validate_rejects_invalid_manifests_with_clear_errors() {
 }
 
 #[test]
+fn validate_rejects_duplicate_json_object_keys() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("duplicate-key.json");
+    let text = serde_json::to_string_pretty(&valid_manifest()).unwrap();
+    let duplicate = text.replacen('{', "{\n  \"id\": \"duplicate\",", 1);
+    std::fs::write(&path, duplicate).unwrap();
+    let out = run_in(temp.path(), &["validate", path.to_str().unwrap()]);
+    assert!(!out.status.success(), "duplicate key manifest must be rejected");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("duplicate JSON key 'id'"),
+        "unexpected stderr:\n{stderr}"
+    );
+}
+
+#[test]
 fn builds_hello_example() {
     let example = repo_root().join("examples").join("hello");
     let out = run_in(
@@ -229,7 +250,7 @@ fn build_rejects_invalid_api_version_range_from_plugin() {
 fn scaffolds_and_builds_new_plugin() {
     let temp = tempfile::tempdir().unwrap();
     let sdk = repo_root();
-    let out = run_in(
+    let out = run_in_env(
         temp.path(),
         &[
             "new",
@@ -237,6 +258,7 @@ fn scaffolds_and_builds_new_plugin() {
             "--sdk-path",
             sdk.to_str().unwrap(),
         ],
+        &[("GIT_AUTHOR_NAME", "John Doe"), ("USERNAME", "jdoe")],
     );
     assert!(
         out.status.success(),
@@ -272,6 +294,11 @@ fn scaffolds_and_builds_new_plugin() {
         std::fs::read_to_string(project.join("dist").join("devosd-plugin.json")).unwrap();
     let manifest = cargo_devosd::validate::validate_manifest_str(&manifest_text).unwrap();
     assert_eq!(manifest["id"], "test-plugin");
+    assert_eq!(manifest["author"], "John Doe");
+    assert_eq!(
+        manifest["homepage"],
+        "https://github.com/JohnDoe/test-plugin"
+    );
     assert_eq!(manifest["settings"][0]["key"], "greeting");
 
     // Scaffolding into a non-empty directory is refused.

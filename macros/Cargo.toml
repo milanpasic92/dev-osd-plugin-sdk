@@ -14,3 +14,4 @@ proc-macro2 = "1"
 quote = "1"
 syn = { version = "2", features = ["full"] }
 serde_json = "1"
+dev-osd-plugin-sdk-manifest = { path = "../manifest", version = "0.1.0" }

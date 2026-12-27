@@ -113,11 +113,49 @@ fn sdk_dependency(sdk_path: Option<&Path>) -> Result<String, String> {
     }
 }
 
-fn sanitize_attr(value: &str) -> String {
-    value
+fn clean_display_author(raw: &str) -> String {
+    let cleaned: String = raw
         .chars()
-        .filter(|c| !matches!(c, '"' | '\\' | '\n' | '\r'))
-        .collect()
+        .map(|c| {
+            if c.is_control() || matches!(c, '"' | '\\') {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let truncated: String = collapsed.chars().take(100).collect();
+    truncated.trim_end().to_string()
+}
+
+fn clean_github_owner(raw: &str) -> String {
+    let slug: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .take(39)
+        .collect();
+    slug.trim_matches('-').to_string()
+}
+
+fn author_and_owner(git_author: Option<&str>, username: Option<&str>) -> (String, String) {
+    let mut author = clean_display_author(git_author.unwrap_or(""));
+    if author.is_empty() {
+        author = clean_display_author(username.unwrap_or(""));
+    }
+    if author.is_empty() {
+        author = "your-name".to_string();
+    }
+
+    let mut owner = clean_github_owner(git_author.unwrap_or(""));
+    if owner.is_empty() {
+        owner = clean_github_owner(username.unwrap_or(""));
+    }
+    if owner.is_empty() {
+        owner = "your-handle".to_string();
+    }
+
+    (author, owner)
 }
 
 /// Creates the plugin project files.
@@ -147,19 +185,13 @@ pub fn scaffold(options: &ScaffoldOptions) -> Result<Vec<PathBuf>, String> {
     std::fs::create_dir_all(dir)
         .map_err(|e| format!("failed to create '{}': {e}", dir.display()))?;
 
-    let author = sanitize_attr(
-        &std::env::var("GIT_AUTHOR_NAME")
-            .or_else(|_| std::env::var("USERNAME"))
-            .or_else(|_| std::env::var("USER"))
-            .unwrap_or_else(|_| "your-name".to_string()),
-    );
-    let author = if author.trim().is_empty() {
-        "your-name".to_string()
-    } else {
-        author.trim().to_string()
-    };
+    let git_author = std::env::var("GIT_AUTHOR_NAME").ok();
+    let username = std::env::var("USERNAME")
+        .ok()
+        .or_else(|| std::env::var("USER").ok());
+    let (author, owner) = author_and_owner(git_author.as_deref(), username.as_deref());
     let plugin_name = display_name(&id);
-    let homepage = format!("https://github.com/{author}/{id}");
+    let homepage = format!("https://github.com/{owner}/{id}");
     let sdk_dep = sdk_dependency(options.sdk_path.as_deref())?;
 
     let replacements: [(&str, &str); 5] = [
@@ -199,5 +231,33 @@ mod tests {
         assert_eq!(normalize_plugin_id("already-kebab").unwrap(), "already-kebab");
         assert!(normalize_plugin_id("!!!").is_err());
         assert!(normalize_plugin_id("").is_err());
+    }
+
+    #[test]
+    fn sanitizes_author_and_github_owner_for_homepage() {
+        assert_eq!(
+            author_and_owner(Some("John Doe"), Some("jdoe")),
+            ("John Doe".to_string(), "JohnDoe".to_string())
+        );
+        assert_eq!(
+            author_and_owner(Some("  John\t\nDoe  "), None),
+            ("John Doe".to_string(), "JohnDoe".to_string())
+        );
+        assert_eq!(
+            author_and_owner(Some("Jo\"hn\\Doe\nX"), None),
+            ("Jo hn Doe X".to_string(), "JohnDoeX".to_string())
+        );
+        assert_eq!(
+            author_and_owner(Some("!!!"), Some("fallback-user")),
+            ("!!!".to_string(), "fallback-user".to_string())
+        );
+        assert_eq!(
+            author_and_owner(None, Some("fallback-user")),
+            ("fallback-user".to_string(), "fallback-user".to_string())
+        );
+        assert_eq!(
+            author_and_owner(Some(""), Some("")),
+            ("your-name".to_string(), "your-handle".to_string())
+        );
     }
 }

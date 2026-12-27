@@ -59,7 +59,7 @@ my-plugin/
 
 Use `cargo devosd init [DIR]` to scaffold into an existing empty directory instead.
 
-By default the generated `Cargo.toml` depends on the SDK as a git dependency
+By default the generated `Cargo.toml` depends on the SDK as an unpinned git dependency
 (`git = "https://github.com/milanpasic92/dev-osd-plugin-sdk"`). When developing against a local
 SDK checkout, pass:
 
@@ -67,8 +67,25 @@ SDK checkout, pass:
 cargo devosd new my-plugin --sdk-path F:\projects\DevOsd-plugin-sdk
 ```
 
-Before publishing, edit `author`, `homepage` and `license` in `src/lib.rs` — the scaffold uses
-placeholder values derived from your environment.
+**Reproducibility — pin the SDK before publishing.** A git dependency without `tag` or `rev`
+resolves to the latest commit on the default branch, so a fresh build or `cargo update` can pick
+up a newer SDK without warning. There is no SDK release tag yet; pin an exact commit with `rev`
+(or use `tag` once release tags exist) in the plugin's `Cargo.toml` and commit `Cargo.lock`:
+
+```toml
+# no release tag exists yet — pin an exact commit
+devosd = { package = "dev-osd-plugin-sdk", git = "https://github.com/milanpasic92/dev-osd-plugin-sdk", rev = "<full-commit-sha>" }
+# or, once tags are published:
+# devosd = { package = "dev-osd-plugin-sdk", git = "https://github.com/milanpasic92/dev-osd-plugin-sdk", tag = "v0.1.0" }
+```
+
+The template contains a reminder comment above the dependency. Do not publish a machine-local
+`path = ...` dependency from `--sdk-path` — convert it to a pinned `git` dependency first.
+
+Before publishing, edit `author`, `homepage` and `license` in `src/lib.rs`. The scaffold sanitizes
+the Git/system author name: `author` keeps spaces (e.g. `John Doe`), while the homepage GitHub
+owner slug strips whitespace and characters outside `[A-Za-z0-9-]` (e.g.
+`https://github.com/JohnDoe/my-plugin`).
 
 ## 4. Write the fetch function
 
@@ -179,8 +196,11 @@ repository root**, not in `dist/`:
 
 Recommended flow for a release:
 
+Before tagging, pin the SDK dependency in `Cargo.toml` with `rev` (or `tag` once available) and
+commit `Cargo.lock`, so rebuilding a published plugin is reproducible.
+
 ```powershell
-# bump version in Cargo.toml, then rebuild
+# bump version in Cargo.toml, pin SDK dependency, then rebuild
 cargo devosd build
 
 # copy build outputs to the repo root

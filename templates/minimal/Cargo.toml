@@ -9,6 +9,7 @@ description = "A DevOsd plugin"
 crate-type = ["cdylib"]
 
 [dependencies]
+# Reproducibility: before publishing, pin the SDK with `tag = "..."` or `rev = "..."`.
 devosd = __SDK_DEPENDENCY__
 
 [workspace]

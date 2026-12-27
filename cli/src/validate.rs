@@ -5,8 +5,11 @@
 //! for common mistakes).
 
 use crate::{ABI_VERSION, SCHEMA_JSON};
-use serde_json::Value;
+use serde::de::{self, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer};
+use serde_json::{Map, Value};
 use std::collections::HashSet;
+use std::fmt;
 use std::sync::OnceLock;
 
 static SCHEMA_VALUE: OnceLock<Value> = OnceLock::new();
@@ -17,11 +20,95 @@ fn schema_value() -> &'static Value {
     })
 }
 
+struct UniqueValue(Value);
+
+impl<'de> Deserialize<'de> for UniqueValue {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_any(UniqueValueVisitor)
+    }
+}
+
+struct UniqueValueVisitor;
+
+impl<'de> Visitor<'de> for UniqueValueVisitor {
+    type Value = UniqueValue;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a JSON value without duplicate object keys")
+    }
+
+    fn visit_bool<E>(self, value: bool) -> Result<Self::Value, E> {
+        Ok(UniqueValue(Value::Bool(value)))
+    }
+
+    fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E> {
+        Ok(UniqueValue(Value::Number(value.into())))
+    }
+
+    fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E> {
+        Ok(UniqueValue(Value::Number(value.into())))
+    }
+
+    fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E>
+    where
+        E: de::Error,
+    {
+        serde_json::Number::from_f64(value)
+            .map(|number| UniqueValue(Value::Number(number)))
+            .ok_or_else(|| de::Error::custom("invalid non-finite JSON number"))
+    }
+
+    fn visit_str<E>(self, value: &str) -> Result<Self::Value, E> {
+        Ok(UniqueValue(Value::String(value.to_owned())))
+    }
+
+    fn visit_string<E>(self, value: String) -> Result<Self::Value, E> {
+        Ok(UniqueValue(Value::String(value)))
+    }
+
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        Ok(UniqueValue(Value::Null))
+    }
+
+    fn visit_none<E>(self) -> Result<Self::Value, E> {
+        Ok(UniqueValue(Value::Null))
+    }
+
+    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        let mut items = Vec::new();
+        while let Some(item) = seq.next_element::<UniqueValue>()? {
+            items.push(item.0);
+        }
+        Ok(UniqueValue(Value::Array(items)))
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        let mut object = Map::new();
+        while let Some(key) = map.next_key::<String>()? {
+            if object.contains_key(&key) {
+                return Err(de::Error::custom(format!("duplicate JSON key '{key}'")));
+            }
+            let value = map.next_value::<UniqueValue>()?;
+            object.insert(key, value.0);
+        }
+        Ok(UniqueValue(Value::Object(object)))
+    }
+}
+
 /// Parses and validates a manifest JSON string.
 pub fn validate_manifest_str(text: &str) -> Result<Value, Vec<String>> {
     // Tolerate a UTF-8 BOM (e.g. files saved by Windows PowerShell).
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let value: Value = serde_json::from_str(text)
+    let UniqueValue(value) = serde_json::from_str::<UniqueValue>(text)
         .map_err(|e| vec![format!("invalid JSON: {e}")])?;
     validate_manifest(&value)?;
     Ok(value)
@@ -81,17 +168,7 @@ fn abi_checks(value: &Value, errors: &mut Vec<String>) {
     }
 
     if let Some(refresh) = object.get("refreshSeconds") {
-        match refresh.as_i64() {
-            Some(seconds) if seconds < 10 => {
-                errors.push(format!(
-                    "refreshSeconds must be >= 10 (got {seconds})"
-                ));
-            }
-            Some(_) => {}
-            None => errors.push(format!(
-                "refreshSeconds must be an integer >= 10 (got {refresh})"
-            )),
-        }
+        check_refresh_seconds(refresh, errors);
     }
 
     if let Some(settings) = object.get("settings") {
@@ -132,6 +209,35 @@ fn abi_checks(value: &Value, errors: &mut Vec<String>) {
             }
         }
     }
+}
+
+fn check_refresh_seconds(refresh: &Value, errors: &mut Vec<String>) {
+    const MIN: i64 = 10;
+    if let Some(seconds) = refresh.as_i64() {
+        if seconds < MIN {
+            errors.push(format!("refreshSeconds must be >= 10 (got {seconds})"));
+        }
+        return;
+    }
+    if let Some(seconds) = refresh.as_u64() {
+        if seconds < MIN as u64 {
+            errors.push(format!("refreshSeconds must be >= 10 (got {seconds})"));
+        }
+        return;
+    }
+    if let Some(seconds) = refresh.as_f64() {
+        if !seconds.is_finite() || seconds.fract() != 0.0 {
+            errors.push(format!(
+                "refreshSeconds must be an integer >= 10 (got {refresh})"
+            ));
+        } else if seconds < MIN as f64 {
+            errors.push(format!("refreshSeconds must be >= 10 (got {seconds})"));
+        }
+        return;
+    }
+    errors.push(format!(
+        "refreshSeconds must be an integer >= 10 (got {refresh})"
+    ));
 }
 
 fn schema_checks(value: &Value, errors: &mut Vec<String>) {
@@ -223,11 +329,44 @@ mod tests {
         let errs = validate_manifest(&m).unwrap_err();
         assert!(errs.iter().any(|e| e.contains("refreshSeconds must be >= 10")));
 
+        m["refreshSeconds"] = json!(5.0);
+        let errs = validate_manifest(&m).unwrap_err();
+        assert!(errs.iter().any(|e| e.contains("refreshSeconds must be >= 10")));
+
         m["refreshSeconds"] = json!(12.5);
         let errs = validate_manifest(&m).unwrap_err();
         assert!(errs
             .iter()
             .any(|e| e.contains("refreshSeconds must be an integer")));
+    }
+
+    #[test]
+    fn accepts_integral_refresh_seconds_json_numbers() {
+        let mut m = valid_manifest();
+        m["refreshSeconds"] = json!(10.0);
+        validate_manifest(&m).unwrap();
+
+        let mut m = valid_manifest();
+        m["refreshSeconds"] = json!(u64::MAX);
+        validate_manifest(&m).unwrap();
+    }
+
+    #[test]
+    fn rejects_duplicate_json_object_keys() {
+        let text = serde_json::to_string_pretty(&valid_manifest()).unwrap();
+        let duplicate = text.replacen('{', "{\n  \"id\": \"duplicate\",", 1);
+        let errs = validate_manifest_str(&duplicate).unwrap_err();
+        assert!(
+            errs.iter().any(|e| e.contains("duplicate JSON key 'id'")),
+            "unexpected errors: {errs:?}"
+        );
+
+        let nested = r#"{"id":"demo","capabilities":{"http":[],"http":[],"secrets":[]}}"#;
+        let errs = validate_manifest_str(nested).unwrap_err();
+        assert!(
+            errs.iter().any(|e| e.contains("duplicate JSON key 'http'")),
+            "unexpected errors: {errs:?}"
+        );
     }
 
     #[test]

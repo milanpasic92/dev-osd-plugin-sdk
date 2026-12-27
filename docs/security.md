@@ -64,6 +64,13 @@ This page summarizes what plugins can and cannot do and what authors must respec
 - **No automatic updates, no remote plugin catalog and no signature verification in ABI v1.**
   Updates are explicit user re-installs from a URL; settings and secrets for an existing plugin
   id are kept on update.
+- **Reproducibility:** `cargo devosd new` scaffolds an **unpinned** git SDK dependency
+  (`git = "https://github.com/milanpasic92/dev-osd-plugin-sdk"` with no `tag`/`rev`). Cargo then
+  resolves the latest commit on the default branch, so a fresh build or `cargo update` can pull
+  newer SDK code without an explicit change. Before publishing, pin the SDK with `tag = "v..."`
+  (once release tags exist) or `rev = "<full-commit-sha>"` (the only option today), commit
+  `Cargo.lock`, and replace any local `path` dependency used during development. Tag the plugin
+  release itself so users can install a pinned `/tree/<tag>` URL.
 - The plugin `id` is the trust/namespace boundary (install directory, settings key, secret
   namespace). Never change `id` for an existing plugin.
 
@@ -76,5 +83,7 @@ This page summarizes what plugins can and cannot do and what authors must respec
 4. Keep `fetch` fast (30 s wall time includes host calls); avoid unbounded loops and huge
    allocations (64 MiB memory, 64 KiB output).
 5. Use `https://` URLs on port 443 without userinfo, port or redirects assumptions.
-6. Publish build outputs (`devosd-plugin.json` + `plugin.wasm`) from a reproducible build; tag
-   releases so users can pin `/tree/<tag>` URLs.
+6. Publish build outputs (`devosd-plugin.json` + `plugin.wasm`) from a reproducible build: pin
+   the SDK dependency with `rev`/`tag` (the default scaffolded git dependency is unpinned; no SDK
+   release tag exists yet), commit `Cargo.lock`, and tag plugin releases so users can pin
+   `/tree/<tag>` URLs.

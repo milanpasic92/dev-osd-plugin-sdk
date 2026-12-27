@@ -5,6 +5,21 @@
 
 use devosd::{Context, HttpRequest, LogLevel, Result, Section, Severity};
 
+fn encode_path_segment(value: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            encoded.push(byte as char);
+        } else {
+            encoded.push('%');
+            encoded.push(HEX[(byte >> 4) as usize] as char);
+            encoded.push(HEX[(byte & 0x0F) as usize] as char);
+        }
+    }
+    encoded
+}
+
 #[devosd::plugin(
     id = "hello",
     name = "Hello DevOsd",
@@ -49,11 +64,12 @@ fn fetch(ctx: &Context) -> Result<Section> {
     let username = ctx.string("username").unwrap_or("octocat");
     let view = ctx.string("view").unwrap_or("profile");
     let token = ctx.secret_get("api_token");
+    let encoded_username = encode_path_segment(username);
 
     let url = if view == "repos" {
-        format!("https://api.github.com/users/{username}/repos?per_page=5&sort=updated")
+        format!("https://api.github.com/users/{encoded_username}/repos?per_page=5&sort=updated")
     } else {
-        format!("https://api.github.com/users/{username}")
+        format!("https://api.github.com/users/{encoded_username}")
     };
     let mut request = HttpRequest::get(&url).header("User-Agent", "DevOsd-Hello-Plugin/1.0");
     if let Some(token) = token {
@@ -115,5 +131,18 @@ fn fetch(ctx: &Context) -> Result<Section> {
             .with_summary(format!("{name} (@{login})"), Severity::Ok)
             .with_row(format!("Public repositories: {public_repos}"), Severity::Neutral)
             .with_row(format!("Followers: {followers}"), Severity::Neutral))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::encode_path_segment;
+
+    #[test]
+    fn percent_encodes_username_as_url_path_segment() {
+        assert_eq!(encode_path_segment("octocat"), "octocat");
+        assert_eq!(encode_path_segment("John Doe"), "John%20Doe");
+        assert_eq!(encode_path_segment("../x?y/z#f"), "..%2Fx%3Fy%2Fz%23f");
+        assert_eq!(encode_path_segment("é"), "%C3%A9");
     }
 }

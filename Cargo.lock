@@ -82,6 +82,7 @@ version = "0.1.0"
 dependencies = [
  "jsonschema",
  "node-semver",
+ "serde",
  "serde_json",
  "tempfile",
 ]
@@ -103,6 +104,7 @@ name = "dev-osd-plugin-sdk"
 version = "0.1.0"
 dependencies = [
  "dev-osd-plugin-sdk-macros",
+ "dev-osd-plugin-sdk-manifest",
  "serde",
  "serde_json",
 ]
@@ -111,10 +113,19 @@ dependencies = [
 name = "dev-osd-plugin-sdk-macros"
 version = "0.1.0"
 dependencies = [
+ "dev-osd-plugin-sdk-manifest",
  "proc-macro2",
  "quote",
  "serde_json",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "dev-osd-plugin-sdk-manifest"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
