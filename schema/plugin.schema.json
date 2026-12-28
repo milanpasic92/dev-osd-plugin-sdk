@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/milanpasic92/dev-osd/spec/plugin.schema.json",
-  "title": "DevOsd plugin manifest (devosd-plugin.json)",
-  "description": "Canonical manifest schema for DevOsd plugins. See docs/plugins.md for package layout, ABI v1, host functions, capabilities and install flow.",
+  "title": "DevOsd plugin manifest v2 (devosd-plugin.json)",
+  "description": "JSON Schema (draft 2020-12) for DevOsd Manifest v2 (plugin model v2, host ABI 2.0.0). Supports runtime \"wasm\" and runtime \"web\". Canonical contract: docs/plugin-model-v2.md; author guide: docs/plugins.md. All field names are exact camelCase; additionalProperties is false at every object level. Some host checks (unique setting keys, unique capability names, unique option values, secret setting keys declared in capabilities.secrets, settingsEntry file existence) cannot be expressed in JSON Schema and are enforced by the host installer/loader.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -14,6 +14,7 @@
     "author",
     "license",
     "homepage",
+    "runtime",
     "entry",
     "capabilities",
     "section"
@@ -21,75 +22,75 @@
   "properties": {
     "id": {
       "type": "string",
-      "description": "Stable lowercase kebab-case plugin identifier; also the install directory name under %APPDATA%\\DevOsd\\plugins\\.",
+      "description": "Stable lowercase kebab-case plugin identifier; also the install directory name under %APPDATA%\\DevOsd\\plugins\\ and the secret/storage namespace. Must never change.",
       "minLength": 1,
       "maxLength": 64,
       "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
     },
     "name": {
       "type": "string",
-      "description": "Human-readable plugin display name.",
+      "description": "Human-readable plugin display name (1-80 characters).",
       "minLength": 1,
       "maxLength": 80
     },
     "version": {
       "type": "string",
-      "description": "Plugin version (SemVer 2.0.0).",
+      "description": "Plugin version (strict SemVer 2.0.0: MAJOR.MINOR.PATCH[-prerelease][+build]; numeric components and numeric prerelease identifiers have no leading zeros, and prerelease/build identifiers are non-empty dot-separated [0-9A-Za-z-] identifiers; host version length 5-64 chars).",
       "minLength": 5,
       "maxLength": 64,
-      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$"
+      "pattern": "^(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
     },
     "apiVersion": {
       "type": "string",
-      "description": "SemVer range of the DevOsd plugin ABI the plugin requires (e.g. '^1.0.0'); host checks it against its own ABI version (1.0.0 for ABI v1).",
+      "description": "SemVer range of the DevOsd plugin ABI the plugin requires (e.g. '^2.0.0'). Must match the host plugin ABI 2.0.0; ABI v1 is removed. Range syntax is parsed by the host/CLI (node-semver-like): partial versions (2, 2.0), comparators (=, >, >=, <, <=), caret/tilde (^, ~), wildcards (*, x, X; trailing only), optional lowercase 'v' prefix, optional -prerelease/+build on versions, whitespace = AND and '||' = OR; hyphen ranges, consecutive operators, leading zeros in numeric components and malformed tokens (e.g. 'foo' or '1.2.3.4') are rejected. The schema pattern mirrors the accepted range syntax; compatibility with host ABI 2.0.0 is enforced by the host/CLI, not the schema.",
       "minLength": 1,
       "maxLength": 64,
-      "pattern": "^[0-9A-Za-z.*^~<>=|+\\- ]+$"
+      "pattern": "^\\s*(?:(?:>=|<=|>|<|=|\\^|~)\\s*)?v?(?:(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?|(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)|(?:0|[1-9][0-9]*)\\.[*xX](?:\\.[*xX])?|(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.[*xX]|(?:0|[1-9][0-9]*)|[*xX](?:\\.[*xX]){0,2})(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\s+(?:(?:>=|<=|>|<|=|\\^|~)\\s*)?v?(?:(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?|(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)|(?:0|[1-9][0-9]*)\\.[*xX](?:\\.[*xX])?|(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.[*xX]|(?:0|[1-9][0-9]*)|[*xX](?:\\.[*xX]){0,2})(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?)*(?:\\s*\\|\\|\\s*(?:(?:>=|<=|>|<|=|\\^|~)\\s*)?v?(?:(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?|(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)|(?:0|[1-9][0-9]*)\\.[*xX](?:\\.[*xX])?|(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.[*xX]|(?:0|[1-9][0-9]*)|[*xX](?:\\.[*xX]){0,2})(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\s+(?:(?:>=|<=|>|<|=|\\^|~)\\s*)?v?(?:(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?|(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)|(?:0|[1-9][0-9]*)\\.[*xX](?:\\.[*xX])?|(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.[*xX]|(?:0|[1-9][0-9]*)|[*xX](?:\\.[*xX]){0,2})(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?)*)*\\s*$"
     },
     "description": {
       "type": "string",
-      "description": "Short description shown in the plugin list and install confirmation.",
+      "description": "Short description shown in the plugin list and install confirmation (1-500 characters).",
       "minLength": 1,
       "maxLength": 500
     },
     "author": {
       "type": "string",
-      "description": "Plugin author name or handle.",
+      "description": "Plugin author name or handle (1-100 characters).",
       "minLength": 1,
       "maxLength": 100
     },
     "license": {
       "type": "string",
-      "description": "SPDX license identifier or expression (e.g. 'MIT').",
+      "description": "SPDX license identifier or expression (e.g. 'MIT'), 1-100 characters.",
       "minLength": 1,
       "maxLength": 100
     },
     "homepage": {
       "type": "string",
-      "description": "HTTPS homepage or source repository URL.",
+      "description": "HTTPS homepage or source repository URL (https://..., max 300 characters, no whitespace).",
       "pattern": "^https://[^\\s]+$",
       "maxLength": 300
     },
+    "runtime": {
+      "type": "string",
+      "description": "Plugin runtime kind: \"wasm\" (sandboxed WASM module plus host-drawn section) or \"web\" (trusted WebView2 HTML/JS/CSS package on the stable virtual origin https://plugin.devosd.example/).",
+      "enum": ["wasm", "web"]
+    },
     "entry": {
       "type": "string",
-      "description": "WASM entry file relative to the plugin directory. ABI v1 requires the literal file name 'plugin.wasm'.",
-      "const": "plugin.wasm"
+      "description": "Entry file: \"plugin.wasm\" for runtime \"wasm\" or \"web/index.html\" for runtime \"web\". Any other value is rejected."
     },
-    "refreshSeconds": {
-      "type": "integer",
-      "description": "Poll interval in seconds (optional; default 60, minimum 10).",
-      "minimum": 10,
-      "default": 60
+    "settingsEntry": {
+      "$ref": "#/$defs/settingsEntry"
     },
     "capabilities": {
       "type": "object",
-      "description": "Host capabilities granted to the plugin; anything not listed is denied.",
+      "description": "Runtime-specific capabilities. runtime \"wasm\" requires { http: [hostnames], secrets: [names] } (http is the http_request allowlist); runtime \"web\" requires { secrets: [names] } only (http is rejected because web plugins are trusted code with direct HTTPS internet access).",
       "additionalProperties": false,
-      "required": ["http", "secrets"],
       "properties": {
         "http": {
           "type": "array",
-          "description": "Allowlisted lowercase hostnames (no scheme, port or path). Requests must target https://<host> on port 443.",
+          "description": "WASM runtime only: exact lowercase hostnames (no scheme, port, path or wildcard) allowed for https://<host> on port 443 via http_request. Rejected for runtime \"web\".",
           "uniqueItems": true,
           "items": {
             "type": "string",
@@ -100,7 +101,7 @@
         },
         "secrets": {
           "type": "array",
-          "description": "Allowlisted secret names. Stored in Windows Credential Manager as DevOsd:plugin:<id>:<name>.",
+          "description": "Declared secret names (pattern ^[a-z0-9][a-z0-9_-]*$, 1-64 chars). Required for both runtimes (may be empty). Stored in Windows Credential Manager as DevOsd:plugin:<id>:<name>. Every settings field with type \"secret\" must have its key listed here.",
           "uniqueItems": true,
           "items": {
             "type": "string",
@@ -113,7 +114,7 @@
     },
     "settings": {
       "type": "array",
-      "description": "Ordered list of settings fields rendered by the host settings UI; keys must be unique.",
+      "description": "Ordered settings fields rendered by the host Plugins settings UI for both runtimes (default []). Keys must be unique within the manifest; secret setting keys must also appear in capabilities.secrets.",
       "default": [],
       "items": {
         "$ref": "#/$defs/settingField"
@@ -121,65 +122,145 @@
     },
     "section": {
       "type": "object",
-      "description": "OSD section rendered by the host for this plugin.",
+      "description": "Runtime-specific section object: runtime \"wasm\" uses { title, maxRows }; runtime \"web\" uses { title, height }."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "runtime": { "const": "wasm" } },
+        "required": ["runtime"]
+      },
+      "then": {
+        "properties": {
+          "entry": {
+            "type": "string",
+            "const": "plugin.wasm",
+            "description": "WASM runtime entry file; must be the literal \"plugin.wasm\"."
+          },
+          "capabilities": {
+            "type": "object",
+            "required": ["http", "secrets"]
+          },
+          "section": {
+            "$ref": "#/$defs/sectionWasm"
+          }
+        },
+        "not": { "required": ["settingsEntry"] }
+      }
+    },
+    {
+      "if": {
+        "properties": { "runtime": { "const": "web" } },
+        "required": ["runtime"]
+      },
+      "then": {
+        "properties": {
+          "entry": {
+            "type": "string",
+            "const": "web/index.html",
+            "description": "Web runtime entry file; must be the literal \"web/index.html\"."
+          },
+          "capabilities": {
+            "type": "object",
+            "required": ["secrets"],
+            "not": {
+              "type": "object",
+              "required": ["http"]
+            }
+          },
+          "section": {
+            "$ref": "#/$defs/sectionWeb"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "settingsEntry": {
+      "type": "string",
+      "description": "Web runtime only (forbidden for runtime \"wasm\"): relative path under web/ to the separate settings page, e.g. \"web/settings.html\". Must end in .html, resolve under web/ with no traversal or hidden segments, exist as a regular file, and differ from entry. Limit is 240 UTF-8 bytes relative to the plugin root; the schema restricts path characters to ASCII so maxLength 240 equals bytes (the host additionally rejects Windows-reserved device names and segments ending in dot/space).",
+      "minLength": 10,
+      "maxLength": 240,
+      "pattern": "^web/(?:[^./\\\\:<>\"|?*\\u0000-\\u001F\\u007F-\\uFFFF][^/\\\\:<>\"|?*\\u0000-\\u001F\\u007F-\\uFFFF]*/)*[^./\\\\:<>\"|?*\\u0000-\\u001F\\u007F-\\uFFFF][^/\\\\:<>\"|?*\\u0000-\\u001F\\u007F-\\uFFFF]*\\.html$",
+      "not": { "const": "web/index.html" }
+    },
+    "sectionWasm": {
+      "type": "object",
+      "description": "WASM runtime section: { title, maxRows }. Host renders '--- <title> ---' and a standard fixed-height scroll box.",
       "additionalProperties": false,
       "required": ["title", "maxRows"],
       "properties": {
         "title": {
           "type": "string",
-          "description": "Section title; host renders it as '--- <title> ---'.",
+          "description": "Section title; host renders it as '--- <title> ---' (1-64 characters).",
           "minLength": 1,
           "maxLength": 64
         },
         "maxRows": {
           "type": "integer",
-          "description": "Maximum number of rows the plugin may return and the host renders (hard cap 64).",
+          "description": "Maximum number of view.items kept/rendered (1-64; hard cap 64). Extra items are discarded by the host.",
           "minimum": 1,
           "maximum": 64
         }
       }
-    }
-  },
-  "$defs": {
+    },
+    "sectionWeb": {
+      "type": "object",
+      "description": "Web runtime section: { title, height }. The panel is not a scroll-row list; the page owns its own internal scrolling.",
+      "additionalProperties": false,
+      "required": ["title", "height"],
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Panel/section header label (1-64 characters).",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "height": {
+          "type": "integer",
+          "description": "Requested logical panel height in the OSD expanded layout (160-1200). The host clamps it to available expanded window space and screen height.",
+          "minimum": 160,
+          "maximum": 1200
+        }
+      }
+    },
     "settingField": {
       "type": "object",
+      "description": "One manifest-driven settings field. Keys must be unique within settings; every type \"secret\" field's key must be declared in capabilities.secrets. A secret field must never have a default.",
       "additionalProperties": false,
       "required": ["key", "label", "type"],
       "properties": {
         "key": {
           "type": "string",
-          "description": "Stable setting key, unique within the plugin manifest.",
+          "description": "Stable setting key, unique within the manifest (pattern ^[a-z0-9][a-z0-9_-]*$, 1-64 chars).",
           "minLength": 1,
           "maxLength": 64,
           "pattern": "^[a-z0-9][a-z0-9_-]*$"
         },
         "label": {
           "type": "string",
-          "description": "Label shown in the settings UI.",
+          "description": "Label shown in the settings UI (1-120 characters).",
           "minLength": 1,
           "maxLength": 120
         },
         "type": {
           "type": "string",
+          "description": "Field type: string, secret, bool, number, select, multiselect or list.",
           "enum": ["string", "secret", "bool", "number", "select", "multiselect", "list"]
         },
         "required": {
           "type": "boolean",
-          "description": "Whether the plugin requires a value for this setting before fetching (default false)."
+          "description": "Whether the host requires a non-missing value before running/refreshing the plugin (default false)."
         },
         "default": {
-          "description": "Default value; type must match the field type. Ignored for secret fields.",
-          "oneOf": [
-            { "type": "string" },
-            { "type": "number" },
-            { "type": "boolean" },
-            { "type": "array", "items": { "type": "string" } }
-          ]
+          "description": "Default value; must match the field type (string/select: string, bool: boolean, number: finite JSON number, multiselect/list: array of strings). Forbidden for secret fields. For select, the default must equal one of this field's declared options[].value strings; for multiselect, each entry must equal a declared options[].value string and entries must be unique (select/multiselect membership and uniqueness are enforced by the host/CLI, not expressible in JSON Schema)."
         },
         "options": {
           "type": "array",
-          "description": "Allowed options for select/multiselect fields (required for those types).",
+          "description": "Allowed options; required and non-empty for select/multiselect, forbidden for every other type. Values must be unique (unique values are enforced by the host/CLI; uniqueItems here only rejects identical option objects). Each option has { value, label }, both 1-120 characters.",
           "minItems": 1,
+          "uniqueItems": true,
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -200,34 +281,26 @@
         },
         "description": {
           "type": "string",
-          "description": "Helper text shown under the field.",
+          "description": "Helper text shown under the field (max 500 characters).",
           "maxLength": 500
         },
         "placeholder": {
           "type": "string",
-          "description": "Placeholder text for text/secret inputs.",
+          "description": "Placeholder for string/secret inputs (max 120 characters).",
           "maxLength": 120
         }
       },
       "allOf": [
         {
           "if": {
-            "properties": { "type": { "enum": ["string", "secret", "select"] } },
+            "properties": { "type": { "const": "string" } },
             "required": ["type"]
           },
           "then": {
-            "properties": { "default": { "type": "string" } }
-          },
-          "else": {
             "properties": {
-              "default": {
-                "oneOf": [
-                  { "type": "number" },
-                  { "type": "boolean" },
-                  { "type": "array", "items": { "type": "string" } }
-                ]
-              }
-            }
+              "default": { "type": "string" }
+            },
+            "not": { "required": ["options"] }
           }
         },
         {
@@ -236,7 +309,12 @@
             "required": ["type"]
           },
           "then": {
-            "not": { "required": ["default"] }
+            "not": {
+              "anyOf": [
+                { "required": ["default"] },
+                { "required": ["options"] }
+              ]
+            }
           }
         },
         {
@@ -245,7 +323,15 @@
             "required": ["type"]
           },
           "then": {
-            "properties": { "default": { "type": "boolean" } }
+            "properties": {
+              "default": { "type": "boolean" }
+            },
+            "not": {
+              "anyOf": [
+                { "required": ["options"] },
+                { "required": ["placeholder"] }
+              ]
+            }
           }
         },
         {
@@ -254,30 +340,69 @@
             "required": ["type"]
           },
           "then": {
-            "properties": { "default": { "type": "number" } }
-          }
-        },
-        {
-          "if": {
-            "properties": { "type": { "enum": ["multiselect", "list"] } },
-            "required": ["type"]
-          },
-          "then": {
             "properties": {
-              "default": { "type": "array", "items": { "type": "string" } }
+              "default": { "type": "number" }
+            },
+            "not": {
+              "anyOf": [
+                { "required": ["options"] },
+                { "required": ["placeholder"] }
+              ]
             }
           }
         },
         {
           "if": {
-            "properties": { "type": { "enum": ["select", "multiselect"] } },
+            "properties": { "type": { "const": "select" } },
             "required": ["type"]
           },
           "then": {
-            "required": ["options"]
+            "properties": {
+              "default": {
+                "type": "string",
+                "description": "For select fields: must equal one of this field's declared options[].value strings (host/CLI-enforced; JSON Schema cannot cross-reference sibling option values)."
+              }
+            },
+            "required": ["options"],
+            "not": { "required": ["placeholder"] }
+          }
+        },
+        {
+          "if": {
+            "properties": { "type": { "const": "multiselect" } },
+            "required": ["type"]
           },
-          "else": {
-            "not": { "required": ["options"] }
+          "then": {
+            "properties": {
+              "default": {
+                "type": "array",
+                "items": { "type": "string" },
+                "uniqueItems": true,
+                "description": "For multiselect fields: each entry must equal one of this field's declared options[].value strings and entries must be unique (membership is host/CLI-enforced; JSON Schema cannot cross-reference sibling option values, and uniqueItems rejects duplicate entries)."
+              }
+            },
+            "required": ["options"],
+            "not": { "required": ["placeholder"] }
+          }
+        },
+        {
+          "if": {
+            "properties": { "type": { "const": "list" } },
+            "required": ["type"]
+          },
+          "then": {
+            "properties": {
+              "default": {
+                "type": "array",
+                "items": { "type": "string" }
+              }
+            },
+            "not": {
+              "anyOf": [
+                { "required": ["options"] },
+                { "required": ["placeholder"] }
+              ]
+            }
           }
         }
       ]

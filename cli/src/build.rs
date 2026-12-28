@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-//! `cargo devosd build`: compiles a plugin to `wasm32-unknown-unknown`, extracts the manifest
-//! embedded in the module by `#[devosd::plugin]`, validates it and writes `dist/`.
+//! `cargo devosd build`: compiles a WASM plugin to `wasm32-unknown-unknown`, extracts the
+//! Manifest v2 embedded in the module by `#[devosd::plugin]`, validates it and writes `dist/`.
 
 use crate::validate::validate_manifest;
 use crate::{MANIFEST_BEGIN_MARKER, MANIFEST_END_MARKER};
@@ -108,7 +108,7 @@ pub fn build_plugin(dir: &Path) -> Result<BuildOutput, String> {
 
     let manifest_text = extract_manifest(&wasm)?;
     let manifest: Value = serde_json::from_str(&manifest_text).map_err(|e| {
-        format!("embedded manifest in plugin.wasm is not valid JSON: {e}")
+        format!("embedded Manifest v2 in plugin.wasm is not valid JSON: {e}")
     })?;
     validate_manifest(&manifest)
         .map_err(|errors| format!("generated manifest is invalid:\n  - {}", errors.join("\n  - ")))?;
@@ -174,7 +174,7 @@ fn find_wasm_artifact(stdout: &str) -> Option<PathBuf> {
     found
 }
 
-/// Extracts the embedded manifest JSON from a compiled plugin WASM module.
+/// Extracts the embedded Manifest v2 JSON from a compiled plugin WASM module.
 pub fn extract_manifest(wasm: &[u8]) -> Result<String, String> {
     let mut begins = Vec::new();
     let mut search_from = 0;
@@ -185,7 +185,7 @@ pub fn extract_manifest(wasm: &[u8]) -> Result<String, String> {
     }
     if begins.is_empty() {
         return Err(
-            "plugin.wasm does not contain an embedded DevOsd manifest; build the plugin with #[devosd::plugin]".to_string(),
+            "plugin.wasm does not contain an embedded DevOsd Manifest v2; build the plugin with #[devosd::plugin]".to_string(),
         );
     }
     if begins.len() > 1 {

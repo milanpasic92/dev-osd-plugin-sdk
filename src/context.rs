@@ -15,7 +15,7 @@ pub struct Context {
 }
 
 impl Context {
-    /// Builds a context from the ABI v1 input JSON (`{"settings": {...}}`).
+    /// Builds a context from the input JSON (`{"settings": {...}}`).
     pub fn from_input_json(input: &str) -> Result<Self> {
         let value: Value = serde_json::from_str(input)?;
         let object = value

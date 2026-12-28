@@ -1,10 +1,12 @@
-# hello — DevOsd example plugin
+# Example: hello — DevOsd WASM plugin (plugin model v2)
 
-Example ABI v1 plugin showing:
+Example WASM v2 plugin (host ABI 2.0.0) showing:
 
 - an HTTP call through the host `http_request` function (`GET https://api.github.com/...`),
 - a `secret` setting `api_token` (read with `ctx.secret_get`, never present in input JSON),
-- `string` (`username`) and `select` (`view`: profile / repos) settings.
+- `string` (`username`) and `select` (`view`: profile / repos) settings,
+- declarative v2 output: `PluginOutput` with `nextRefreshSeconds`, `View` summary, stable-id
+  `Item`s with `label`/`text`/`value`, tones and a highlight marker.
 
 ## Build
 
@@ -14,23 +16,27 @@ From the SDK repository root (after installing the CLI with `cargo install --pat
 cargo devosd build --path examples/hello
 ```
 
-Outputs:
+Outputs (git-ignored under `dist/`):
 
 - `examples/hello/dist/devosd-plugin.json`
 - `examples/hello/dist/plugin.wasm`
 
-Validate the generated manifest:
+Validate the generated Manifest v2:
 
 ```powershell
 cargo devosd validate examples/hello/dist/devosd-plugin.json
 ```
 
-The manifest declares `capabilities.http = ["api.github.com"]` and
-`capabilities.secrets = ["api_token"]`, generated from the `#[devosd::plugin]` attributes in
-`src/lib.rs`.
+The manifest declares `runtime: "wasm"`, `entry: "plugin.wasm"`,
+`capabilities.http = ["api.github.com"]`, `capabilities.secrets = ["api_token"]` and
+`section: { title, maxRows }`, generated from the `#[devosd::plugin]` attributes in
+`src/lib.rs` and validated against `schema/plugin.schema.json` (host ABI 2.0.0).
 
 ## Live install
 
-Installing this plugin from a GitHub URL into the DevOsd host requires the plugin installer
-(WP4) and settings UI (WP9); that end-to-end manual check is pending those work packages. The
-build/validation path is covered by `cargo test` in the CLI crate.
+Publish the root `devosd-plugin.json` + `plugin.wasm` (copy them out of `dist/`) to a GitHub
+repository and install it from DevOsd → Settings → Plugins → Preview install (runtime `wasm`,
+sandboxed WebAssembly with the `api.github.com` allowlist and declared secret). Updates are manual
+re-installs; the host preserves settings and secrets for id `hello`.
+
+See `examples/web-panel/` for a static web plugin (`runtime: "web"`, no build step).

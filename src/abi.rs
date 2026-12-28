@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-//! Linear memory allocation helpers for the ABI v1 `devosd_alloc` / `devosd_free` contract.
+//! Linear memory allocation helpers for the `devosd_alloc` / `devosd_free` contract (plugin
+//! model v2; the calling convention shape is unchanged from v1).
 //!
 //! On `wasm32-unknown-unknown` buffers are real allocations in the plugin's linear memory and
 //! pointers are WASM `i32` memory offsets. On native builds (unit tests, host-side tests) a
@@ -33,7 +34,7 @@ pub unsafe fn free(ptr: i32, len: i32) {
     unsafe { imp::free_bytes(ptr, len as usize) }
 }
 
-/// Allocates an ABI v1 output buffer: `[u32 LE length][payload bytes]`.
+/// Allocates a plugin output buffer: `[u32 LE length][payload bytes]`.
 ///
 /// Returns the pointer to the length prefix, or `0` on allocation failure.
 ///
@@ -222,7 +223,7 @@ mod tests {
         assert_eq!(unsafe { alloc(-5) }, 0);
         unsafe { free(0, 10) };
 
-        let payload = br#"{"rows":[]}"#;
+        let payload = br#"{"view":{"items":[]}}"#;
         let out = unsafe { alloc_output(payload) };
         assert_ne!(out, 0);
         let len_bytes = unsafe { read_buffer(out, 0, 4) }.unwrap();

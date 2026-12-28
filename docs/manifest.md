@@ -1,35 +1,49 @@
-# Manifest reference (`devosd-plugin.json`)
+# Manifest reference (`devosd-plugin.json`, v2)
 
 Canonical schema:
 [`spec/plugin.schema.json`](https://github.com/milanpasic92/dev-osd/blob/main/spec/plugin.schema.json)
 (draft 2020-12). This repository keeps a verbatim copy at
 [`schema/plugin.schema.json`](../schema/plugin.schema.json) that the CLI uses for validation.
 Canonical field documentation:
-[`docs/plugins.md` section 2](https://github.com/milanpasic92/dev-osd/blob/main/docs/plugins.md#2-manifest-devosd-pluginjson).
+[`docs/plugin-model-v2.md` §2](https://github.com/milanpasic92/dev-osd/blob/main/docs/plugin-model-v2.md#2-manifest-v2-devosd-pluginjson)
+and the author guide
+[`docs/plugins.md`](https://github.com/milanpasic92/dev-osd/blob/main/docs/plugins.md).
 
-The manifest is **generated from Rust code** by `#[devosd::plugin(...)]` and extracted from the
-compiled WASM module by `cargo devosd build`; do not hand-edit `dist/devosd-plugin.json`. Unknown
-top-level and nested fields are rejected (`additionalProperties: false`).
+Manifest v2 supports two runtimes: `runtime: "wasm"` (`devosd-plugin.json` + `plugin.wasm`) and
+`runtime: "web"` (`devosd-plugin.json` + static `web/` package). For **WASM** plugins the manifest
+is **generated from Rust code** by `#[devosd::plugin(...)]` and extracted from the compiled WASM
+module by `cargo devosd build` — do not hand-edit `dist/devosd-plugin.json`. For **web** plugins
+the static manifest is written/copied by hand (see `templates/web/` and `examples/web-panel/`).
+Unknown top-level and nested fields are rejected (`additionalProperties: false` at every object
+level); ABI v1 manifests (`apiVersion` matching `1.x`, missing `runtime`, legacy `refreshSeconds`)
+are rejected.
 
 ## Top-level fields
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `id` | string | yes | Stable lowercase kebab-case id (`^[a-z0-9]+(?:-[a-z0-9]+)*$`, 1–64 chars). Install directory name and secret namespace; must never change for a plugin. |
+| `id` | string | yes | Stable lowercase kebab-case id (`^[a-z0-9]+(?:-[a-z0-9]+)*$`, 1–64 chars). Install directory name, secret namespace and storage namespace; must never change for a plugin. |
 | `name` | string | yes | Display name (1–80 chars). |
-| `version` | string | yes | Plugin version, SemVer 2.0.0 (from `CARGO_PKG_VERSION`). |
-| `apiVersion` | string | yes | SemVer range of the ABI the plugin requires (e.g. `^1.0.0`). Host checks compatibility with ABI `1.0.0`. |
+| `version` | string | yes | Plugin version, SemVer 2.0.0 (from `CARGO_PKG_VERSION` for WASM macro). |
+| `apiVersion` | string | yes | SemVer range of the host plugin ABI the plugin requires (e.g. `^2.0.0`). Host checks compatibility with ABI `2.0.0`; ABI v1 is removed. |
 | `description` | string | yes | Short description (1–500 chars). |
 | `author` | string | yes | Author name/handle (1–100 chars). |
-| `license` | string | yes | SPDX identifier/expression (e.g. `MIT`). |
-| `homepage` | string | yes | `https://…` homepage or repository URL (max 300 chars). |
-| `entry` | string | yes | WASM entry file; must be `"plugin.wasm"` in ABI v1. |
-| `refreshSeconds` | integer | no | Poll interval in seconds; default `60`, minimum `10`. Values below 10 are rejected (never clamped). |
-| `capabilities` | object | yes | `{ "http": [hostnames...], "secrets": [names...] }` — both arrays required (may be empty). |
+| `license` | string | yes | SPDX identifier/expression (e.g. `MIT`, 1–100 chars). |
+| `homepage` | string | yes | `https://…` homepage or repository URL (max 300 chars, no whitespace). |
+| `runtime` | string | yes | `"wasm"` or `"web"`. |
+| `entry` | string | yes | `"plugin.wasm"` for `wasm`; `"web/index.html"` for `web`. Any other value is rejected. |
+| `settingsEntry` | string | no | **Web runtime only** (forbidden for `wasm`): relative path under `web/` ending in `.html` (e.g. `"web/settings.html"`), no traversal/hidden segments, must be a regular file different from `entry`; enables **Open settings** and a separate host-owned WebView2 settings window. |
+| `capabilities` | object | yes | Runtime-specific: `wasm` = `{ "http": [hostnames], "secrets": [names] }` (both arrays required, may be empty); `web` = `{ "secrets": [names] }` only (`http` rejected). |
 | `settings` | array | no | Ordered setting field definitions (default `[]`); keys must be unique. |
-| `section` | object | yes | `{ "title": string, "maxRows": integer }` — OSD section title and row limit (1–64). |
+| `section` | object | yes | Runtime-specific: `wasm` = `{ "title": string, "maxRows": integer 1–64 }`; `web` = `{ "title": string, "height": integer 160–1200 }`. |
+
+Manifest `refreshSeconds` was removed in plugin model v2 (the WASM output returns
+`nextRefreshSeconds`; host default 60 s, clamped 5–3600 s). It is rejected as an unknown field
+with a clear CLI validation message.
 
 ## Capabilities
+
+WASM:
 
 ```json
 "capabilities": {
@@ -38,55 +52,85 @@ top-level and nested fields are rejected (`additionalProperties: false`).
 }
 ```
 
-- `http`: exact lowercase hostnames only (no scheme, port, path or wildcard). The host only
-  allows `https://<host>` on port 443 for listed hosts.
-- `secrets`: allowed secret names (`^[a-z0-9][a-z0-9_-]*$`, max 64 chars). Only declared names can
-  be read with `secret_get`; any other name returns none.
+Web:
 
-In Rust, `http = ["api.example.com"]` sets `capabilities.http`. Secret setting keys are
-automatically added to `capabilities.secrets`; use `secrets = [...]` for additional names.
+```json
+"capabilities": {
+  "secrets": ["api_token"]
+}
+```
+
+- `http` (**WASM only**): exact lowercase hostnames only (no scheme, port, path or wildcard; max
+  253 chars). `http_request` only allows `https://<host>` on port 443 for listed hosts. Rejected
+  for `runtime: "web"` because web plugins are trusted code with direct HTTPS internet access (no
+  host network allowlist; disclosed in the install trust warning).
+- `secrets` (both runtimes): allowed secret names (`^[a-z0-9][a-z0-9_-]*$`, max 64 chars). Only
+  declared names can be read/written with WASM `secret_get` or web `secret.*` bridge ops; every
+  `settings` field with `"type": "secret"` must have its `key` listed here (extra declared secret
+  names not referenced by a setting are allowed).
+
+In the WASM macro, `http = ["api.example.com"]` sets `capabilities.http`; secret setting keys are
+automatically added to `capabilities.secrets`; use `secrets = [...]` for additional declared
+names (for example secrets managed only via the web bridge in a web plugin).
 
 ## Settings schema
 
-`settings` is an ordered array. Each field has:
+`settings` is an ordered array rendered by the host Plugins settings UI for both runtimes. Each
+field has:
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `key` | string | yes | Unique setting key (`^[a-z0-9][a-z0-9_-]*$`, 1–64 chars). |
 | `label` | string | yes | UI label (1–120 chars). |
 | `type` | string | yes | One of `string`, `secret`, `bool`, `number`, `select`, `multiselect`, `list`. |
-| `required` | boolean | no | If true, the host requires a value before invoking the plugin (default `false`). |
-| `default` | any | no | Must match the field type. **Forbidden for `secret`** — validation rejects it. |
-| `options` | array | yes for `select`/`multiselect`, forbidden otherwise | Non-empty array of `{ "value": string, "label": string }`. |
+| `required` | boolean | no | If true, the host requires a non-missing value before running/refreshing the plugin (default `false`). |
+| `default` | any | no | Must match the field type (string for `string`/`select`, boolean for `bool`, number for `number`, string array for `multiselect`/`list`). **Forbidden for `secret`** — validation rejects it. Select/multiselect defaults must be declared option values (unique for multiselect). |
+| `options` | array | yes for `select`/`multiselect`, forbidden otherwise | Non-empty array of `{ "value": string, "label": string }` (both 1–120 chars, values unique). |
 | `description` | string | no | Helper text shown under the field (max 500 chars). |
-| `placeholder` | string | no | Placeholder for text/secret inputs (max 120 chars). |
+| `placeholder` | string | no | Placeholder for `string`/`secret` inputs only (max 120 chars; rejected for other types). |
 
 Field semantics:
 
-- `string`: single-line text.
-- `secret`: secret value; never passed in the plugin input JSON, never stored in `config.json`
-  or logs; stored in Windows Credential Manager under `DevOsd:plugin:<id>:<key>` and read with
-  `secret_get(name)`.
-- `bool`: true/false.
-- `number`: JSON number (`f64`).
+- `string`: single-line text. Empty string counts as missing.
+- `secret`: secret value; never passed in the plugin input JSON, never stored in `config.json` or
+  logs; stored in Windows Credential Manager under `DevOsd:plugin:<id>:<key>` and read/written
+  with WASM `secret_get(name)` or web `secret.get/set/delete`. Missing credential counts as
+  missing.
+- `bool`: true/false (default `false`).
+- `number`: finite JSON number (`f64`).
 - `select`: one string from `options[].value`.
-- `multiselect`: array of strings, each from `options[].value`.
+- `multiselect`: duplicate-free array of strings, each from `options[].value`.
 - `list`: free-form array of strings.
 
-Non-secret settings (with defaults applied) are stored under `plugins.<id>.settings` in
+Non-secret settings (with defaults applied) are persisted under `plugins.<id>.settings` in
 `%APPDATA%\DevOsd\config.json`. If a required field (secret or not) is missing, the host does not
-invoke the plugin and shows a configuration error in the section.
+invoke the plugin and shows a configuration error in its section (WASM) or panel (web). Web plugin
+bridge storage (`%APPDATA%\DevOsd\plugin-data\<id>\storage.json`) is separate from the settings
+form.
 
 ## Section
+
+WASM (`runtime: "wasm"`):
 
 ```json
 "section": { "title": "Notion", "maxRows": 5 }
 ```
 
-- `title`: rendered by the host as `--- <title> ---`.
-- `maxRows`: maximum rows returned/rendered (1–64; hard cap 64).
+- `title`: rendered by the host as `--- <title> ---` (1–64 chars).
+- `maxRows`: maximum `view.items` returned/rendered (1–64; hard cap 64).
 
-## Declaring settings in Rust
+Web (`runtime: "web"`):
+
+```json
+"section": { "title": "YouTube", "height": 480 }
+```
+
+- `title`: panel/section header label (1–64 chars).
+- `height`: requested logical panel height in the OSD expanded layout (160–1200); the host clamps
+  the actual panel height to available space and never shrinks the window below its normal
+  minimum. The page owns its own internal scrolling.
+
+## Declaring WASM settings in Rust
 
 ```rust
 settings = [
@@ -110,33 +154,43 @@ settings = [
 ],
 ```
 
-Attribute reference:
+Attribute reference (`#[devosd::plugin(...)]` for WASM plugins):
 
+- Required metadata: `id`, `name`, `description`, `author`, `license`, `homepage`, `section(title = "...", max_rows = N)`.
+- `api_version = "..."` defaults to `^2.0.0`.
+- `http = [...]`, `secrets = [...]`: capability lists (exact lowercase hostnames / secret names).
 - Entry kinds: `string(...)`, `secret(...)`, `bool(...)`, `number(...)`, `select(...)`,
   `multiselect(...)`, `list(...)`.
-- Common keys: `key = "..."` (required), `label = "..."` (required), `required` (flag, or
-  `required = true/false`), `description = "..."`, `placeholder = "..."`.
+- Common setting keys: `key = "..."` (required), `label = "..."` (required), `required` (flag, or
+  `required = true/false`), `description = "..."`, `placeholder = "..."` (string/secret only).
 - `default = ...`: string for `string`/`select`, bool for `bool`, number for `number`,
   `["...", ...]` for `multiselect`/`list`. **Not allowed for `secret`** (compile error). For
-  `select`, the default must be one of the option values (compile error otherwise).
+  `select`/`multiselect`, the default must be declared option values (compile error otherwise).
 - `options = [("value", "label"), ...]`: required and non-empty for `select`/`multiselect`,
-  forbidden for other types.
+  forbidden for other types; values must be unique.
+- The macro emits `runtime: "wasm"`, `entry: "plugin.wasm"` and `section: { title, maxRows }`
+  (no `refreshSeconds`, no `settingsEntry`).
 
-Compile-time checks in the macro: id pattern, name/description/author/license/homepage lengths
-and homepage `https://`, setting key pattern and uniqueness, label/description/placeholder/option
-lengths, `refreshSeconds >= 10`, section title/maxRows range, hostname and secret name patterns,
-duplicate capabilities.
+Compile-time checks in the macro/shared validation: id pattern, name/description/author/license/
+homepage lengths and homepage `https://`, setting key pattern and uniqueness, label/description/
+placeholder/option lengths and placeholder type rule, duplicate option values, option/default
+membership, `secret` default forbidden, section title/maxRows range, hostname and secret name
+patterns, duplicate capabilities.
 
 Validation by `cargo devosd validate` / `cargo devosd build` adds host-level checks on top of the
-JSON Schema: `apiVersion` must parse as a node-semver range and match ABI `1.0.0`, `version` must
-be valid SemVer, settings keys must be unique, secret fields must not have a default,
-`refreshSeconds` must be an integer >= 10, and capabilities must not contain duplicates.
+JSON Schema: `apiVersion` must parse as a node-semver range and match ABI `2.0.0` (v1 ranges are
+rejected with `(ABI v1 removed)`), `version` must be valid SemVer, settings keys must be unique,
+secret fields must not have a default and their keys must be declared in `capabilities.secrets`,
+option values must be unique, select/multiselect defaults must belong to options, `refreshSeconds`
+is rejected with a legacy message, and capability names must not contain duplicates. The same
+validator accepts web-runtime manifests (schema enforces `entry: "web/index.html"`,
+`capabilities.http` rejected, `section.height`, web-only `settingsEntry`).
 
 ## Example (generated `examples/hello/dist/devosd-plugin.json`)
 
 ```json
 {
-  "apiVersion": "^1.0.0",
+  "apiVersion": "^2.0.0",
   "author": "milanpasic92",
   "capabilities": {
     "http": ["api.github.com"],
@@ -148,7 +202,7 @@ be valid SemVer, settings keys must be unique, secret fields must not have a def
   "id": "hello",
   "license": "MIT",
   "name": "Hello DevOsd",
-  "refreshSeconds": 60,
+  "runtime": "wasm",
   "section": { "maxRows": 6, "title": "Hello DevOsd" },
   "settings": [
     {
@@ -186,3 +240,36 @@ be valid SemVer, settings keys must be unique, secret fields must not have a def
 ```
 
 (The CLI writes the same data pretty-printed with keys sorted.)
+
+## Example web manifest (`examples/web-panel/devosd-plugin.json`)
+
+```json
+{
+  "id": "web-panel",
+  "name": "Web Panel Example",
+  "version": "1.0.0",
+  "apiVersion": "^2.0.0",
+  "description": "Static WebView2 panel example: host bridge storage, a declared secret, a separate settings page and open_external.",
+  "author": "milanpasic92",
+  "license": "MIT",
+  "homepage": "https://github.com/milanpasic92/dev-osd-plugin-sdk",
+  "runtime": "web",
+  "entry": "web/index.html",
+  "settingsEntry": "web/settings.html",
+  "capabilities": { "secrets": ["demo_token"] },
+  "settings": [
+    {
+      "key": "greeting",
+      "label": "Greeting",
+      "type": "string",
+      "required": false,
+      "default": "Hello from a web plugin"
+    }
+  ],
+  "section": { "title": "Web Panel", "height": 420 }
+}
+```
+
+Packaged web layout: `devosd-plugin.json` + `web/index.html` (+ optional `web/settings.html` and
+other static assets under `web/`). Only regular files under `web/` are mapped and served on
+`https://plugin.devosd.example/`; the manifest is never served to the page.

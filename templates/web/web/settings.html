@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Web Template — Settings</title>
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="app">
+    <h1>Web Template — Settings</h1>
+    <p class="muted">Separate host-owned WebView2 settings window on the plugin origin. It shares
+      the plugin profile/bridge; closing it leaves the main panel running.</p>
+    <section class="card">
+      <h2>Secret <code>api_token</code></h2>
+      <p>Status: <strong id="secret-status">…</strong></p>
+      <div class="row">
+        <input id="secret-input" type="password" autocomplete="off" placeholder="Enter secret">
+        <button id="save" type="button">Save</button>
+        <button id="clear" type="button">Clear</button>
+        <button id="close" type="button">Close settings</button>
+      </div>
+      <p id="notice" class="notice hidden" role="status"></p>
+    </section>
+  </main>
+  <script src="settings.js"></script>
+</body>
+</html>

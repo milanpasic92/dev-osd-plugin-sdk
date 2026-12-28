@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! Shared manifest settings types and validation.
+//! Shared Manifest v2 settings types and validation.
 //!
 //! This crate is an implementation detail shared by the SDK crate (which re-exports the types)
 //! and the `#[devosd::plugin]` proc macro, so compile-time validation and the public
@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Supported setting field types (ABI v1 manifest).
+/// Supported setting field types (plugin model v2 Manifest v2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SettingType {
@@ -166,6 +166,12 @@ impl SettingField {
                     self.key
                 ));
             }
+            if !matches!(self.ty, SettingType::String | SettingType::Secret) {
+                return Err(format!(
+                    "setting '{}': placeholder is only allowed for string/secret fields",
+                    self.key
+                ));
+            }
         }
         if self.ty == SettingType::Secret && self.default.is_some() {
             return Err(format!(
@@ -198,6 +204,7 @@ impl SettingField {
             _ => {}
         }
         if let Some(options) = &self.options {
+            let mut seen_values = std::collections::BTreeSet::new();
             for option in options {
                 let value_len = option.value.chars().count();
                 let label_len = option.label.chars().count();
@@ -209,6 +216,12 @@ impl SettingField {
                     return Err(format!(
                         "setting '{}': option value and label must be 1-120 characters",
                         self.key
+                    ));
+                }
+                if !seen_values.insert(option.value.as_str()) {
+                    return Err(format!(
+                        "setting '{}': duplicate option value '{}'",
+                        self.key, option.value
                     ));
                 }
             }
@@ -248,6 +261,7 @@ impl SettingField {
                     }
                 }
                 SettingType::Multiselect => {
+                    let mut seen = std::collections::BTreeSet::new();
                     for item in default
                         .as_array()
                         .expect("array default checked above")
@@ -256,6 +270,12 @@ impl SettingField {
                         if !option_values.contains(&value) {
                             return Err(format!(
                                 "setting '{}': default '{}' is not one of the multiselect options",
+                                self.key, value
+                            ));
+                        }
+                        if !seen.insert(value) {
+                            return Err(format!(
+                                "setting '{}': default contains duplicate value '{}'",
                                 self.key, value
                             ));
                         }
@@ -405,6 +425,15 @@ mod tests {
         let field = SettingField::new("name", "Name", SettingType::String)
             .with_placeholder("p".repeat(121));
         assert!(field.validate().unwrap_err().contains("placeholder"));
+        let field = SettingField::new("enabled", "Enabled", SettingType::Bool)
+            .with_placeholder("nope");
+        assert!(field.validate().unwrap_err().contains("only allowed"));
+        let field = SettingField::new("mode", "Mode", SettingType::Select)
+            .with_options(vec![
+                SettingOption::new("a", "A"),
+                SettingOption::new("a", "B"),
+            ]);
+        assert!(field.validate().unwrap_err().contains("duplicate option value"));
         let field = SettingField::new("name", "n".repeat(121), SettingType::String);
         assert!(field.validate().unwrap_err().contains("label"));
         let field = SettingField::new("Bad", "Name", SettingType::String);

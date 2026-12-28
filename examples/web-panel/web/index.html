@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Web Panel Example — DevOsd</title>
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="app">
+    <h1 id="title">Web Panel Example</h1>
+    <p id="greeting" class="muted">Loading plugin info…</p>
+    <p id="bridge-status" class="notice hidden" role="status"></p>
+
+    <section class="card">
+      <h2>Bridge storage counter</h2>
+      <p class="muted">Stored through <code>window.devosd.storage</code> in
+        <code>%APPDATA%\DevOsd\plugin-data\&lt;id&gt;\storage.json</code>.</p>
+      <div class="row">
+        <button id="increment" type="button">Increment</button>
+        <span>Count: <strong id="counter">…</strong></span>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Settings</h2>
+      <p class="muted">This plugin ships a separate settings page
+        (<code>web/settings.html</code>). Open it from DevOsd → Settings → Plugins →
+        <strong>Open settings</strong>; the main panel is never navigated away.</p>
+      <p class="muted">Secret status: <strong id="secret-status">checking…</strong></p>
+    </section>
+
+    <section class="card">
+      <h2>External link</h2>
+      <p class="muted">Top-level navigation stays on the plugin origin; external links use
+        <code>openExternal</code> (or a normal link routed to the system browser).</p>
+      <a id="external-link" href="https://github.com/milanpasic92/dev-osd-plugin-sdk"
+         data-external="https://github.com/milanpasic92/dev-osd-plugin-sdk">Open SDK repository</a>
+    </section>
+
+    <footer class="muted">
+      <button id="clear-cache" type="button">Remove demo storage key</button>
+      <span id="footer-status" role="status"></span>
+    </footer>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

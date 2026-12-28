@@ -18,7 +18,7 @@ pub enum Error {
         /// Human-readable description.
         message: String,
     },
-    /// The host returned a response that does not match the ABI v1 contract.
+    /// The host returned a response that does not match the host function contract.
     InvalidResponse(String),
     /// JSON (de)serialization failed.
     Json(String),

@@ -2,9 +2,9 @@
 
 //! Safe wrappers around the DevOsd host functions (WASM import module `devosd`).
 //!
-//! On `wasm32-unknown-unknown` the wrappers call the real host imports declared in ABI v1. On
-//! other targets (unit tests, `cargo test`) shims are used: `http_request` returns no response,
-//! `secret_get` returns `None` and `log` is a no-op.
+//! On `wasm32-unknown-unknown` the wrappers call the real host imports declared in plugin model
+//! v2 (module `devosd`). On other targets (unit tests, `cargo test`) shims are used:
+//! `http_request` returns no response, `secret_get` returns `None` and `log` is a no-op.
 
 use crate::Error;
 use std::collections::BTreeMap;
@@ -123,7 +123,7 @@ impl HttpRequest {
         self
     }
 
-    /// Serializes the request to the ABI v1 request JSON.
+    /// Serializes the request to the `http_request` request JSON.
     pub fn to_json(&self) -> String {
         let mut object = serde_json::Map::new();
         object.insert("method".into(), self.method.clone().into());

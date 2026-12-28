@@ -1,0 +1,30 @@
+{
+  "id": "web-panel",
+  "name": "Web Panel Example",
+  "version": "1.0.0",
+  "apiVersion": "^2.0.0",
+  "description": "Static WebView2 panel example: host bridge storage, a declared secret, a separate settings page and open_external.",
+  "author": "milanpasic92",
+  "license": "MIT",
+  "homepage": "https://github.com/milanpasic92/dev-osd-plugin-sdk",
+  "runtime": "web",
+  "entry": "web/index.html",
+  "settingsEntry": "web/settings.html",
+  "capabilities": {
+    "secrets": ["demo_token"]
+  },
+  "settings": [
+    {
+      "key": "greeting",
+      "label": "Greeting",
+      "type": "string",
+      "required": false,
+      "default": "Hello from a web plugin",
+      "description": "Shown in the panel summary; read through window.devosd.info().settings."
+    }
+  ],
+  "section": {
+    "title": "Web Panel",
+    "height": 420
+  }
+}

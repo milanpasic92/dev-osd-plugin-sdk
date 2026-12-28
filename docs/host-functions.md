@@ -1,11 +1,18 @@
 # Host functions and capabilities
 
-Plugins have no filesystem, environment, process, clock or socket access. All I/O goes through
-the three host imports in WASM import module `devosd`; imports from any other module are rejected
-at load time. Canonical reference:
-[`docs/plugins.md` section 4](https://github.com/milanpasic92/dev-osd/blob/main/docs/plugins.md#4-host-functions-wasm-import-module-devosd).
+DevOsd has two plugin runtimes with different host surfaces:
 
-## String convention
+- **WASM (`runtime: "wasm"`)**: no filesystem, environment, process, clock or socket access. All
+  I/O goes through the three host imports in WASM import module `devosd`; imports from any other
+  module are rejected at load time. Canonical reference:
+  [`docs/plugin-model-v2.md` §4.4](https://github.com/milanpasic92/dev-osd/blob/main/docs/plugin-model-v2.md#44-host-functions-wasm-import-module-devosd).
+- **Web (`runtime: "web"`)**: trusted static HTML/JS in WebView2 on
+  `https://plugin.devosd.example/` with **direct HTTPS internet access** (no host network
+  allowlist; `capabilities.http` is rejected for web) plus the injected `window.devosd` bridge for
+  host capabilities. Canonical reference:
+  [`docs/plugin-model-v2.md` §3.5–3.7](https://github.com/milanpasic92/dev-osd/blob/main/docs/plugin-model-v2.md#35-host-injected-bridge-shim-windowdevosd).
+
+## WASM string convention
 
 - String arguments **into** host functions are `(ptr: i32, len: i32)` pointing to UTF-8 bytes in
   plugin linear memory (not NUL-terminated).
@@ -22,7 +29,7 @@ at load time. Canonical reference:
   `devosd_alloc(len)` and copies the bytes there. The plugin must release it with
   `devosd_free(ptr, len)` after use. The SDK wrappers do this automatically.
 
-## `http_request`
+## `http_request` (WASM only)
 
 ```text
 http_request(req_ptr: i32, req_len: i32) -> i64
@@ -47,8 +54,9 @@ Request JSON:
   transport headers (`Host`, `Content-Length`, `Connection`) are ignored.
 - **Allowlist**: `url` must be `https://` to a host listed in manifest `capabilities.http`
   (port 443, no userinfo). Redirects are **not** followed; 3xx responses are returned as-is.
-  Any other URL returns an error JSON.
-- Limits: per-request timeout 15 s; response body max 2 MiB.
+  Any other URL returns an error JSON. Web plugins do not use this function/allowlist.
+- Limits: per-request timeout 15 s (capped to the remaining 30 s fetch budget); response body max
+  2 MiB; request JSON max 2 MiB.
 - Response JSON (or `0` on host allocation failure):
 
   ```json
@@ -70,7 +78,7 @@ SDK wrapper:
 use devosd::{HttpRequest, LogLevel};
 
 let request = HttpRequest::get("https://api.github.com/users/octocat")
-    .header("User-Agent", "My-Plugin/1.0")
+    .header("User-Agent", "My-Plugin/2.0")
     .header("Authorization", format!("Bearer {token}"));
 match ctx.http_request(&request) {
     Ok(response) if response.is_success() => {
@@ -84,7 +92,7 @@ match ctx.http_request(&request) {
 
 The free function `devosd::http_request(&request)` is equivalent to `ctx.http_request(&request)`.
 
-## `secret_get`
+## `secret_get` (WASM only)
 
 ```text
 secret_get(name_ptr: i32, name_len: i32) -> i64
@@ -95,15 +103,17 @@ secret_get(name_ptr: i32, name_len: i32) -> i64
   warning in the plugin log buffer.
 - Returns the secret value as packed UTF-8, or `0` when the secret is not set.
 - Backing store: Windows Credential Manager target `DevOsd:plugin:<id>:<name>`. Secret values are
-  never placed in `config.json`, logs, manifests or the `devosd_fetch` input.
+  never placed in `config.json`, logs, manifests or the `devosd_fetch` input. Values returned by
+  `secret_get` are redacted (`[redacted]`) from subsequent `log` messages during that fetch.
+- Empty or > 64-byte names return `0`.
 
 SDK wrapper: `devosd::secret_get(name)` / `ctx.secret_get(name)` returning `Option<String>`.
 Secret setting keys are included in `capabilities.secrets` automatically when declared with
 `secret(key = "...", ...)`; list additional names via `secrets = [...]`.
 
-**Never log secret values** and never include them in `Section` rows/summary/error.
+**Never log secret values** and never include them in `View` summary/items/error text.
 
-## `log`
+## `log` (WASM only)
 
 ```text
 log(level: i32, msg_ptr: i32, msg_len: i32) -> ()
@@ -118,19 +128,97 @@ log(level: i32, msg_ptr: i32, msg_len: i32) -> ()
 SDK wrapper: `devosd::log(LogLevel::Warn, "message")` / `ctx.log(LogLevel::Warn, "message")`,
 with `LogLevel::{Debug, Info, Warn, Error}`.
 
+## Web bridge (`window.devosd`)
+
+Before page scripts run, the host injects a `window.devosd` shim on the plugin origin
+`https://plugin.devosd.example` (both the main OSD panel and a separate `settingsEntry` settings
+window). There are no WebView2 host objects; methods send JSON requests over
+`window.chrome.webview.postMessage` (protocol `v: 1`, request/response ≤ 1 MiB, 10 s client
+timeout, origin-checked by the host) and return promises. Error rejections carry `.code` (one of
+the bridge error codes) and `.message`.
+
+```js
+window.devosd = {
+  invoke(op, args),                 // Promise<result> — raw op dispatch
+  info(),                           // Promise<{ id, name, version, origin, hostVersion, pluginApi, settings }>
+  storage: {
+    get(key),                       // Promise<{ value: any | null }>
+    set(key, value),                // Promise<{ stored: true }>
+    remove(key)                     // Promise<{ removed: boolean }>
+  },
+  secret: {
+    get(name),                      // Promise<{ value: string | null }>
+    set(name, value),               // Promise<{ stored: true }>
+    delete(name)                    // Promise<{ deleted: true }>
+  },
+  log(level, message),              // Promise<{ logged: true }>
+  openExternal(url)                 // Promise<{ opened: true }> (optional host op)
+};
+```
+
+| Op | Args | Result / notes |
+| --- | --- | --- |
+| `plugin.info` | `{}` | `{ id, name, version, origin, hostVersion, pluginApi: "2.0.0", settings }`; `origin` is `https://plugin.devosd.example`; `settings` is the non-secret settings snapshot with defaults applied (secrets omitted). |
+| `storage.get` | `{ "key": string }` | `{ "value": <any JSON value or null> }`. |
+| `storage.set` | `{ "key": string, "value": any }` | `{ "stored": true }`; key 1–128 chars `[A-Za-z0-9._-]`, serialized value ≤ 64 KiB, total store ≤ 1 MiB; persisted atomically to `%APPDATA%\DevOsd\plugin-data\<id>\storage.json`. |
+| `storage.remove` | `{ "key": string }` | `{ "removed": boolean }` (idempotent). |
+| `secret.get` | `{ "name": string }` | `{ "value": string or null }`; name must be declared in `capabilities.secrets` (`denied` otherwise); Credential Manager target `DevOsd:plugin:<id>:<name>`. |
+| `secret.set` | `{ "name": string, "value": string }` | `{ "stored": true }`; declared name; value 1–2560 UTF-8 bytes; never logged/displayed by host. |
+| `secret.delete` | `{ "name": string }` | `{ "deleted": true }`; declared name; deleting missing succeeds. |
+| `log` | `{ "level"?: "debug"|"info"|"warn"|"error", "message": string }` | `{ "logged": true }`; level defaults to `info`; message truncated at 512 UTF-8 bytes; bounded per-plugin ring buffer. |
+| `open_external` | `{ "url": string }` | `{ "opened": true }`; optional op: only `https://` URLs ≤ 2048 chars with no whitespace/control chars open in the system browser; missing impl → `unsupported_op`; failure → `open_external_failed`. |
+
+Wire example:
+
+```json
+{ "v": 1, "id": 17, "op": "storage.get", "args": { "key": "counter" } }
+```
+
+```json
+{ "v": 1, "id": 17, "ok": true, "result": { "value": 42 } }
+```
+
+Error codes: `invalid_request`, `unknown_op`, `invalid_args`, `denied`,
+`storage_quota_exceeded`, `storage_io_error`, `secret_error`, `unsupported_op`,
+`open_external_failed`. Requests are accepted only when WebView2 reports source origin exactly
+`https://plugin.devosd.example`. A plugin can never address another plugin's storage or secrets.
+
+Minimal page usage:
+
+```js
+const info = await window.devosd.info();
+const { value } = await window.devosd.storage.get('counter');
+await window.devosd.storage.set('counter', (typeof value === 'number' ? value : 0) + 1);
+const token = await window.devosd.secret.get('api_token'); // null when unset
+await window.devosd.log('info', `loaded ${info.id} ${info.version}`);
+```
+
+Web plugins may also use direct HTTPS network requests (`fetch`/XHR/WebSocket/media/scripts/
+iframes) — there is no host allowlist or proxy; declare a plugin-owned CSP that allows the hosts
+you use. For embedded media like YouTube, use the origin/widget_referrer embed parameters and
+allow the player hosts in CSP; the host never strips `Referer` and defensively adds
+`Referer: https://plugin.devosd.example/` only when missing (see canonical §3.9; error 153 occurs
+when embedding requests lack a valid Referer).
+
 ## Capabilities summary
 
 | Capability | Manifest field | Granted behavior |
 | --- | --- | --- |
-| HTTP allowlist | `capabilities.http` | `https://<host>:443` requests to exact listed hostnames only; no redirects; 15 s timeout; 2 MiB response cap. |
-| Secrets | `capabilities.secrets` | `secret_get` returns values only for listed names, from `DevOsd:plugin:<id>:<name>` in Windows Credential Manager. |
+| HTTP allowlist (WASM only) | `capabilities.http` | `http_request` allows `https://<host>:443` to exact listed hostnames only; no redirects; 15 s timeout; 2 MiB response cap. Rejected on web manifests. |
+| Web direct internet | none (trusted runtime) | WebView2 page may fetch/XHR/WebSocket/load remote scripts/media/iframes over HTTPS from arbitrary hosts; install trust warning discloses direct internet access. Host-owned CSP injection must not block network; plugin owns its CSP. |
+| Secrets (both) | `capabilities.secrets` | WASM `secret_get` / web `secret.get/set/delete` only for listed names, from/to `DevOsd:plugin:<id>:<name>` in Windows Credential Manager. Every secret-typed `settings` key must appear here. |
+| Web storage | none (bridge) | Per-plugin bridge storage in `%APPDATA%\DevOsd\plugin-data\<id>\storage.json`; quotas 64 KiB/value and 1 MiB total. |
 
-Anything not listed in the manifest is denied. There is no filesystem, network socket, process,
-environment, clock or WASI access beyond these functions.
+Anything not listed in the manifest is denied. WASM has no filesystem, network socket, process,
+environment, clock or WASI access beyond these functions; web pages are locked down in WebView2
+(no DevTools/context menus/script dialogs/host objects in release, popups/permissions/downloads
+denied, top-level navigation locked to the plugin origin) while still having direct HTTPS network
+access.
 
 ## Native builds and tests
 
 On non-WASM targets (native `cargo test`), the SDK provides shims: `http_request` returns no
 response (wrapped as an error), `secret_get` returns `None` and `log` is a no-op. Plugin logic
 can still be unit-tested by calling the fetch logic with a `Context` built from JSON; host
-interactions only work inside the WASM host.
+interactions only work inside the DevOsd WASM host. Web pages are static JS/HTML; syntax-check
+them with `node --check` and validate the manifest with `cargo devosd validate`.

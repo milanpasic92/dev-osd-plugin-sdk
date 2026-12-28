@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 
-//! Proc-macro for the DevOsd plugin SDK.
+//! Proc-macro for the DevOsd plugin SDK (plugin model v2).
 //!
 //! Provides `#[devosd::plugin(...)]`: attaches plugin metadata, settings schema, section and
-//! capabilities to a `fn fetch(ctx: &Context) -> Result<Section>` function, generates the
-//! manifest JSON from those attributes (single source of truth), embeds it in the compiled WASM
-//! module as marker-delimited data, and exports the ABI v1 symbols `devosd_alloc`, `devosd_free`
-//! and `devosd_fetch`.
+//! capabilities to a `fn fetch(ctx: &Context) -> Result<View>` (or `PluginOutput`) function,
+//! generates the Manifest v2 JSON from those attributes (single source of truth), embeds it in
+//! the compiled WASM module as marker-delimited data, and exports the WASM v2 symbols
+//! `devosd_alloc`, `devosd_free` and `devosd_fetch`.
 
 use proc_macro::TokenStream;
 use proc_macro2::{Literal, Span, TokenStream as TokenStream2};
@@ -352,7 +352,6 @@ struct PluginArgs {
     homepage_span: Span,
     api_version: String,
     api_version_span: Span,
-    refresh_seconds: Option<(u64, Span)>,
     section_title: Option<(String, Span)>,
     section_max_rows: Option<(u64, Span)>,
     http: Vec<(String, Span)>,
@@ -369,7 +368,6 @@ impl Parse for PluginArgs {
         let mut license = None;
         let mut homepage = None;
         let mut api_version: Option<(String, Span)> = None;
-        let mut refresh_seconds = None;
         let mut section_title = None;
         let mut section_max_rows = None;
         let mut http: Option<Vec<(String, Span)>> = None;
@@ -407,16 +405,6 @@ impl Parse for PluginArgs {
                         }
                         _ => unreachable!(),
                     }
-                }
-                "refresh_seconds" => {
-                    input.parse::<Token![=]>()?;
-                    let lit: LitInt = input.parse()?;
-                    set_plugin_attr(
-                        &mut refresh_seconds,
-                        (lit.base10_parse::<u64>()?, lit.span()),
-                        attr_span,
-                        "refresh_seconds",
-                    )?;
                 }
                 "http" => {
                     input.parse::<Token![=]>()?;
@@ -518,7 +506,7 @@ impl Parse for PluginArgs {
         let (license, license_span) = require(license, "license")?;
         let (homepage, homepage_span) = require(homepage, "homepage")?;
         let (api_version, api_version_span) =
-            api_version.unwrap_or_else(|| ("^1.0.0".to_string(), Span::call_site()));
+            api_version.unwrap_or_else(|| ("^2.0.0".to_string(), Span::call_site()));
 
         Ok(PluginArgs {
             id,
@@ -535,7 +523,6 @@ impl Parse for PluginArgs {
             homepage_span,
             api_version,
             api_version_span,
-            refresh_seconds,
             section_title,
             section_max_rows,
             http: http.unwrap_or_default(),
@@ -692,14 +679,6 @@ fn validate_args(args: &PluginArgs, version: &str) -> syn::Result<String> {
             "api_version must be a non-empty SemVer range string (max 64 chars)",
         ));
     }
-    if let Some((seconds, span)) = args.refresh_seconds {
-        if seconds < 10 {
-            return Err(syn::Error::new(
-                span,
-                format!("refresh_seconds must be >= 10 (got {seconds})"),
-            ));
-        }
-    }
     let (section_title, section_title_span) = args.section_title.as_ref().ok_or_else(|| {
         syn::Error::new(
             Span::call_site(),
@@ -836,13 +815,8 @@ fn validate_args(args: &PluginArgs, version: &str) -> syn::Result<String> {
         .collect::<Vec<_>>()
         .join(",");
 
-    let refresh_json = match args.refresh_seconds {
-        Some((seconds, _)) => format!(",\"refreshSeconds\":{seconds}"),
-        None => String::new(),
-    };
-
     let manifest = format!(
-        "{{\"id\":{},\"name\":{},\"version\":{},\"apiVersion\":{},\"description\":{},\"author\":{},\"license\":{},\"homepage\":{},\"entry\":\"plugin.wasm\"{},\"capabilities\":{{\"http\":[{}],\"secrets\":[{}]}},\"settings\":[{}],\"section\":{{\"title\":{},\"maxRows\":{}}}}}",
+        "{{\"id\":{},\"name\":{},\"version\":{},\"apiVersion\":{},\"description\":{},\"author\":{},\"license\":{},\"homepage\":{},\"runtime\":\"wasm\",\"entry\":\"plugin.wasm\",\"capabilities\":{{\"http\":[{}],\"secrets\":[{}]}},\"settings\":[{}],\"section\":{{\"title\":{},\"maxRows\":{}}}}}",
         jstr(&args.id),
         jstr(&args.name),
         jstr(version),
@@ -851,7 +825,6 @@ fn validate_args(args: &PluginArgs, version: &str) -> syn::Result<String> {
         jstr(&args.author),
         jstr(&args.license),
         jstr(&args.homepage),
-        refresh_json,
         http_json,
         secrets_json,
         settings_json,
@@ -861,7 +834,7 @@ fn validate_args(args: &PluginArgs, version: &str) -> syn::Result<String> {
     Ok(manifest)
 }
 
-/// Generates a complete DevOsd ABI v1 plugin from a fetch function.
+/// Generates a complete DevOsd WASM v2 plugin (plugin model v2) from a fetch function.
 ///
 /// ```ignore
 /// #[devosd::plugin(
@@ -871,8 +844,7 @@ fn validate_args(args: &PluginArgs, version: &str) -> syn::Result<String> {
 ///     author = "you",
 ///     license = "MIT",
 ///     homepage = "https://github.com/you/my-plugin",
-///     api_version = "^1.0.0",
-///     refresh_seconds = 60,
+///     api_version = "^2.0.0",
 ///     section(title = "My Plugin", max_rows = 5),
 ///     http = ["api.example.com"],
 ///     secrets = ["api_token"],
@@ -886,14 +858,14 @@ fn validate_args(args: &PluginArgs, version: &str) -> syn::Result<String> {
 ///         list(key = "tags", label = "Tags", default = ["a"]),
 ///     ],
 /// )]
-/// fn fetch(ctx: &devosd::Context) -> devosd::Result<devosd::Section> {
+/// fn fetch(ctx: &devosd::Context) -> devosd::Result<devosd::View> {
 ///     let _ = ctx;
-///     Ok(devosd::Section::new())
+///     Ok(devosd::View::new().with_summary("Ready", devosd::Tone::Ok))
 /// }
 /// ```
 ///
-/// The generated manifest is embedded in the compiled WASM module between the markers
-/// `\0devosd:manifest:v1\0` and `\0devosd:manifest:end\0`; `cargo devosd build` extracts it and
+/// The generated Manifest v2 JSON is embedded in the compiled WASM module between the markers
+/// `\0devosd:manifest:v2\0` and `\0devosd:manifest:end\0`; `cargo devosd build` extracts it and
 /// writes `dist/devosd-plugin.json`.
 #[proc_macro_attribute]
 pub fn plugin(attr: TokenStream, item: TokenStream) -> TokenStream {
@@ -938,7 +910,7 @@ fn expand(args: PluginArgs, fetch_fn: ItemFn) -> syn::Result<TokenStream2> {
         .unwrap_or(1) as usize;
 
     let mut bytes = Vec::new();
-    bytes.extend_from_slice(b"\0devosd:manifest:v1\0");
+    bytes.extend_from_slice(b"\0devosd:manifest:v2\0");
     bytes.extend_from_slice(manifest.as_bytes());
     bytes.extend_from_slice(b"\0devosd:manifest:end\0");
 
@@ -987,7 +959,7 @@ fn expand(args: PluginArgs, fetch_fn: ItemFn) -> syn::Result<TokenStream2> {
 mod tests {
     use super::*;
 
-    const BASE: &str = r#"id = "demo", name = "Demo", description = "Demo plugin", author = "tester", license = "MIT", homepage = "https://example.com/demo", api_version = "^1.0.0", refresh_seconds = 60, section(title = "Demo", max_rows = 5), settings = []"#;
+    const BASE: &str = r#"id = "demo", name = "Demo", description = "Demo plugin", author = "tester", license = "MIT", homepage = "https://example.com/demo", api_version = "^2.0.0", section(title = "Demo", max_rows = 5), settings = []"#;
 
     fn parse_args(text: &str) -> syn::Result<PluginArgs> {
         syn::parse_str(text)
@@ -1013,10 +985,27 @@ mod tests {
     }
 
     #[test]
-    fn accepts_valid_args_and_renders_manifest() {
+    fn accepts_valid_args_and_renders_manifest_v2() {
         let manifest = manifest_for(BASE).unwrap();
         assert!(manifest.contains("\"id\":\"demo\""));
         assert!(manifest.contains("\"version\":\"1.0.0\""));
+        assert!(manifest.contains("\"runtime\":\"wasm\""));
+        assert!(manifest.contains("\"entry\":\"plugin.wasm\""));
+        assert!(manifest.contains("\"apiVersion\":\"^2.0.0\""));
+        assert!(!manifest.contains("refreshSeconds"));
+    }
+
+    #[test]
+    fn defaults_api_version_to_v2() {
+        let attr = BASE.replace("api_version = \"^2.0.0\", ", "");
+        let manifest = manifest_for(&attr).unwrap();
+        assert!(manifest.contains("\"apiVersion\":\"^2.0.0\""));
+    }
+
+    #[test]
+    fn rejects_unknown_legacy_refresh_seconds_attribute() {
+        let attr = BASE.replace("section(", "refresh_seconds = 60, section(");
+        assert!(parse_err(&attr).contains("unknown plugin attribute 'refresh_seconds'"));
     }
 
     #[test]
@@ -1041,12 +1030,6 @@ mod tests {
             r#"settings = [secret(key = "token", label = "Token", default = "oops")]"#,
         );
         assert!(parse_err(&attr).contains("secret settings must not have a default"));
-    }
-
-    #[test]
-    fn rejects_refresh_seconds_below_ten() {
-        let attr = BASE.replace("refresh_seconds = 60", "refresh_seconds = 5");
-        assert!(manifest_err(&attr).contains("refresh_seconds must be >= 10 (got 5)"));
     }
 
     #[test]

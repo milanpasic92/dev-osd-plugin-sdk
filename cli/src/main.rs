@@ -6,22 +6,25 @@ use cargo_devosd::validate::validate_manifest_str;
 use std::path::PathBuf;
 
 const USAGE: &str = "\
-cargo devosd — build, validate and scaffold DevOsd plugins (ABI v1)
+cargo devosd — build, validate and scaffold DevOsd plugins (plugin model v2, host ABI 2.0.0)
 
 USAGE:
     cargo devosd <COMMAND> [OPTIONS]
 
 COMMANDS:
-    build [--path <DIR>]          Compile the plugin in DIR (default: current directory) to
-                                  wasm32-unknown-unknown (release), extract the manifest embedded
+    build [--path <DIR>]          Compile the WASM plugin in DIR (default: current directory) to
+                                  wasm32-unknown-unknown (release), extract the Manifest v2 embedded
                                   by #[devosd::plugin], validate it against schema/plugin.schema.json
                                   and write dist/plugin.wasm + dist/devosd-plugin.json.
-    validate <MANIFEST.json>      Validate an existing devosd-plugin.json manifest against the
-                                  bundled schema and ABI v1 rules.
-    new <NAME> [--sdk-path <DIR>] Create a new plugin project in ./NAME from templates/minimal.
+    validate <MANIFEST.json>      Validate an existing devosd-plugin.json manifest (WASM or web
+                                  runtime) against the bundled Manifest v2 schema and host ABI 2.0.0
+                                  rules.
+    new <NAME> [--sdk-path <DIR>] Create a new WASM plugin project in ./NAME from templates/minimal.
                                   --sdk-path uses a local SDK checkout instead of the GitHub
                                   git dependency (useful for SDK development/offline builds).
-    init [DIR] [--sdk-path <DIR>] Scaffold into an existing empty directory (default: current).
+                                  For a static web plugin, copy templates/web instead.
+    init [DIR] [--sdk-path <DIR>] Scaffold a WASM plugin into an existing empty directory (default:
+                                  current).
     help, --help, -h              Show this help.
     --version, -V                 Show the CLI version.
 
