@@ -1,21 +1,33 @@
 # Getting started
 
-This guide takes you from a clean machine to a plugin repository that DevOsd can install from
-GitHub. The runtime contract is the canonical
-[plugin specification](https://github.com/milanpasic92/dev-osd/blob/main/docs/plugins.md).
+This guide takes you from a clean machine to a DevOsd plugin repository that DevOsd can install
+from GitHub. **Plugin model v2** (host ABI `2.0.0`) has two runtimes:
+
+- `runtime: "wasm"` — sandboxed `wasm32-unknown-unknown` module built with the Rust SDK; returns
+  a declarative `view` refreshed on a host-driven timer.
+- `runtime: "web"` — trusted static HTML/JS/CSS package served by DevOsd in WebView2 at
+  `https://plugin.devosd.example/` (direct HTTPS internet access + the `window.devosd` bridge);
+  **no build step**.
+
+The runtime contract is the canonical
+[plugin model v2 contract](https://github.com/milanpasic92/dev-osd/blob/main/docs/plugin-model-v2.md)
+(author guide:
+[`docs/plugins.md`](https://github.com/milanpasic92/dev-osd/blob/main/docs/plugins.md)).
 
 ## 1. Prerequisites
 
-- Windows (DevOsd is a Windows OSD; plugins target `wasm32-unknown-unknown`).
-- Rust **1.100.0** with the `wasm32-unknown-unknown` target. The SDK repository and the scaffolded
-  project include a `rust-toolchain.toml` that pins both:
+- Windows (DevOsd is a Windows OSD; WASM plugins target `wasm32-unknown-unknown`).
+- Rust **1.100.0** with the `wasm32-unknown-unknown` target (only needed for WASM plugins). The
+  SDK repository and scaffolded WASM projects include a `rust-toolchain.toml` that pins both:
 
   ```powershell
   rustup toolchain install 1.100.0 --target wasm32-unknown-unknown
   ```
 
-- No WASI target is needed or allowed: plugins are plain `wasm32-unknown-unknown` modules and all
-  I/O goes through the host functions `http_request`, `secret_get` and `log`.
+- No WASI target is needed or allowed: WASM plugins are plain `wasm32-unknown-unknown` modules
+  and all I/O goes through the host functions `http_request`, `secret_get` and `log`.
+- Microsoft Edge WebView2 Runtime on the machine only for **using** `runtime: "web"` plugins in
+  DevOsd (normally preinstalled on Windows 10/11); building a static web package needs nothing.
 
 ## 2. Install the `cargo devosd` CLI
 
@@ -38,7 +50,9 @@ cargo devosd --help
 cargo devosd --version
 ```
 
-## 3. Scaffold a plugin
+## 3. Choose and scaffold a plugin
+
+### 3a. WASM plugin (`runtime: "wasm"`)
 
 ```powershell
 cargo devosd new my-plugin
@@ -51,10 +65,10 @@ lowercase kebab-case plugin id. It writes:
 ```text
 my-plugin/
   Cargo.toml            # crate-type = ["cdylib"], SDK dependency `devosd`
-  src/lib.rs            # #[devosd::plugin] metadata + fetch()
-  README.md             # step-by-step publish/install notes
+  src/lib.rs            # #[devosd::plugin] metadata + fetch() returning a v2 View/PluginOutput
+  README.md             # step-by-step build/publish/install notes
   rust-toolchain.toml   # Rust 1.100.0 + wasm32-unknown-unknown
-  .gitignore
+  .gitignore            # /target, /dist, /Cargo.lock
 ```
 
 Use `cargo devosd init [DIR]` to scaffold into an existing empty directory instead.
@@ -87,12 +101,43 @@ the Git/system author name: `author` keeps spaces (e.g. `John Doe`), while the h
 owner slug strips whitespace and characters outside `[A-Za-z0-9-]` (e.g.
 `https://github.com/JohnDoe/my-plugin`).
 
-## 4. Write the fetch function
+### 3b. Web plugin (`runtime: "web"`, no build step)
+
+Copy the static template (or the fuller working example) into a new folder and edit it:
+
+```powershell
+# template: devosd-plugin.json + web/index.html + optional web/settings.html + js/css + README
+# example:  examples/web-panel/ (bridge storage/info/secret/log/openExternal + settings page)
+```
+
+`templates/web/` and `examples/web-panel/` are plain static packages:
+
+```text
+my-web-plugin/
+  devosd-plugin.json      # runtime: "web", entry: "web/index.html",
+                          # optional settingsEntry: "web/settings.html",
+                          # capabilities: { secrets: [...] }, settings: [...],
+                          # section: { title, height }
+  web/
+    index.html            # main panel served at https://plugin.devosd.example/index.html
+    settings.html         # optional separate settings page (Open settings window)
+    app.js, settings.js, style.css, ...  # static assets (regular files only)
+```
+
+Edit `id` (never change after release), `name`, `version`, `author`, `homepage` (`https://…`),
+`section.title`/`height` (160–1200), declared `capabilities.secrets` and pages/scripts. Web
+plugins use `window.devosd` for host capabilities: `info()`, `storage.get/set/remove`,
+`secret.get/set/delete` (declared names only), `log`, optional `openExternal`. Direct HTTPS
+`fetch`/XHR/media/iframes are allowed because web plugins are trusted code with no host network
+allowlist; declare your own CSP in the HTML `<meta>` tag to match your hosts. There is no build
+step and no Rust crate. See `templates/web/README.md` and `examples/web-panel/README.md`.
+
+## 4. Write the fetch function (WASM)
 
 Metadata, settings schema, section and capabilities all live in one Rust attribute on `fetch`:
 
 ```rust
-use devosd::{Context, Result, Section, Severity};
+use devosd::{Context, Item, PluginOutput, Result, Tone, View};
 
 #[devosd::plugin(
     id = "my-plugin",
@@ -101,8 +146,7 @@ use devosd::{Context, Result, Section, Severity};
     author = "your-handle",
     license = "MIT",
     homepage = "https://github.com/your-handle/my-plugin",
-    api_version = "^1.0.0",
-    refresh_seconds = 60,
+    api_version = "^2.0.0",
     section(title = "My Plugin", max_rows = 5),
     http = ["api.example.com"],
     settings = [
@@ -116,74 +160,92 @@ use devosd::{Context, Result, Section, Severity};
         ),
     ],
 )]
-fn fetch(ctx: &Context) -> Result<Section> {
+fn fetch(ctx: &Context) -> Result<PluginOutput> {
     let user = ctx.string("user").unwrap_or("me");
     let mode = ctx.string("mode").unwrap_or("short");
     let Some(token) = ctx.secret_get("api_token") else {
-        return Ok(Section::from_error("Missing API token"));
+        return Ok(PluginOutput::from_error("Missing API token"));
     };
 
     let request = devosd::HttpRequest::get(format!("https://api.example.com/users/{user}"))
         .header("Authorization", format!("Bearer {token}"));
     let response = ctx.http_request(&request)?;
     if !response.is_success() {
-        return Ok(Section::from_error(format!("HTTP {}", response.status)));
+        return Ok(PluginOutput::from_error(format!("HTTP {}", response.status)));
     }
     let body = response.json()?;
     let name = body.get("name").and_then(|v| v.as_str()).unwrap_or(user);
 
-    Ok(Section::new()
-        .with_summary(format!("{name} ({mode})"), Severity::Ok)
-        .with_row("One row of text", Severity::Neutral))
+    let view = View::new()
+        .with_summary(format!("{name} ({mode})"), Tone::Ok)
+        .with_item(
+            Item::new("One item of text")
+                .id("row-1")            // stable id → host auto change detection
+                .label("LABEL")
+                .value("value")
+                .tone(Tone::Neutral)
+                .highlight(devosd::Highlight::None),
+        );
+    Ok(PluginOutput::new(view).with_next_refresh_seconds(60)) // optional; host defaults/clamps
 }
 ```
 
 Key points:
 
-- **Settings are declared in Rust** inside `settings = [ ... ]`; the manifest JSON is generated
-  from them (single source of truth) and `cargo devosd build` embeds it in the WASM module.
-  Supported types: `string`, `secret`, `bool`, `number`, `select`, `multiselect`, `list`.
-- **Secret fields never have a `default`** and are never passed in the fetch input JSON. Read
-  them with `ctx.secret_get("key")`; every secret setting key is automatically added to
-  `capabilities.secrets` (you can also list extra names in `secrets = [...]`).
+- **Manifest v2 is generated from Rust** (`runtime: "wasm"`, `entry: "plugin.wasm"`,
+  `apiVersion: "^2.0.0"`, `capabilities`, `settings`, `section: { title, maxRows }`) and embedded
+  in the WASM module; do not hand-write `devosd-plugin.json` for WASM plugins.
+- **Settings** types: `string`, `secret`, `bool`, `number`, `select`, `multiselect`, `list`.
+  Secret fields never have a `default` (compile error), are never passed in the fetch input JSON,
+  and are read with `ctx.secret_get("key")`; every secret setting key is automatically added to
+  `capabilities.secrets` (extra names can be declared with `secrets = [...]`).
 - **`http` allowlist**: `http = ["api.example.com"]` lists exact lowercase hostnames. Requests to
-  any other host fail with a host error (`not_allowed`).
-- **Output**: return `Ok(Section)` with optional `summary`, `rows` and `error`. Row text must be
-  single-line; the host truncates at 120 Unicode scalar values, renders at most
-  `min(maxRows, 64)` rows and enforces the 64 KiB output limit. Returning `Err(...)` produces
-  the plugin error state with your message.
+  any other host (or non-HTTPS/port 443 with userinfo) fail with `not_allowed`. There is no
+  network allowlist for `runtime: "web"` (web manifests reject `capabilities.http`).
+- **v2 output**: return `Result<View>` (host default refresh interval 60 s) or
+  `Result<PluginOutput>` with `.with_next_refresh_seconds(seconds)` (host clamps 5–3600). `View`
+  has optional `summary` (`text`, `tone`, `changed`, `highlight`), up to `max_rows` `items`
+  (`id`, `label`, `text`, `value`, `tone`, `changed`, `highlight`) and/or `error`. Item text is
+  required (1–120 chars); stable `id` enables host auto change detection on label/text/value
+  changes. Returning `Err(...)` becomes `view.error` (plugin error state).
 - Non-secret settings are read with `ctx.string(key)`, `ctx.bool(key)`, `ctx.number(key)`,
   `ctx.string_list(key)`.
 
-## 5. Build
+## 5. Build and validate (WASM)
 
 ```powershell
 cargo devosd build
 ```
 
-`build` runs `cargo build --target wasm32-unknown-unknown --release`, extracts the manifest
-embedded by `#[devosd::plugin]` from the compiled WASM module, validates it against
-`schema/plugin.schema.json` plus ABI rules, and writes:
+`build` runs `cargo build --target wasm32-unknown-unknown --release`, extracts the embedded
+Manifest v2 from the compiled WASM module, validates it against `schema/plugin.schema.json` plus
+host ABI 2.0.0 rules, and writes:
 
 ```text
 dist/plugin.wasm
 dist/devosd-plugin.json
 ```
 
-You can validate any manifest manually:
+Validate any manifest (WASM or web) manually:
 
 ```powershell
 cargo devosd validate dist/devosd-plugin.json
+cargo devosd validate examples/web-panel/devosd-plugin.json
 ```
 
-The CLI exits non-zero with a clear message on invalid manifests: invalid/incompatible
-`apiVersion` SemVer range, duplicate setting keys, `refreshSeconds` < 10 or non-integer, secret
-fields with a `default`, unknown fields, invalid `id` and other schema violations.
+The CLI exits non-zero with clear messages on invalid manifests: unknown fields (including legacy
+`refreshSeconds`), invalid/incompatible `apiVersion` (v1 rejected with `ABI v1 removed`),
+duplicate setting keys/option values, secret fields with a `default`, secret keys not declared in
+`capabilities.secrets`, select/multiselect defaults not in `options`, placeholder on a non-string/
+secret field, runtime-specific `entry`/`capabilities`/`section`/`settingsEntry` mistakes, invalid
+`id` and other schema violations.
 
 ## 6. Publish to GitHub
 
 DevOsd installs plugins from a GitHub repository archive. **The plugin files must be at the
 repository root**, not in `dist/`:
+
+WASM:
 
 ```text
 <repo>/
@@ -194,7 +256,19 @@ repository root**, not in `dist/`:
   ...
 ```
 
-Recommended flow for a release:
+Web:
+
+```text
+<repo>/
+  devosd-plugin.json
+  web/
+    index.html
+    settings.html       # optional (settingsEntry)
+    ...                 # css/js/assets, regular files only, no hidden files
+  README.md, LICENSE, ...
+```
+
+Recommended release flow for WASM:
 
 Before tagging, pin the SDK dependency in `Cargo.toml` with `rev` (or `tag` once available) and
 commit `Cargo.lock`, so rebuilding a published plugin is reproducible.
@@ -207,48 +281,62 @@ cargo devosd build
 Copy-Item dist\devosd-plugin.json .\devosd-plugin.json
 Copy-Item dist\plugin.wasm .\plugin.wasm
 
-git add devosd-plugin.json plugin.wasm Cargo.toml src
+git add devosd-plugin.json plugin.wasm Cargo.toml src Cargo.lock
 git commit -m "Release v1.0.0"
 git tag v1.0.0
 git push origin HEAD --tags
 ```
 
-The plugin `id` in `src/lib.rs` must never change after release: it is the install directory name
-`%APPDATA%\DevOsd\plugins\<id>\` and the secret namespace.
+For web plugins commit `devosd-plugin.json` + `web/` (plus docs) and tag releases the same way
+(no build artifacts). The plugin `id` in the manifest/`src/lib.rs` must never change after
+release: it is the install directory name `%APPDATA%\DevOsd\plugins\<id>\`, secret namespace and
+storage namespace.
 
 ## 7. Install in DevOsd
 
-Per the canonical [install flow](https://github.com/milanpasic92/dev-osd/blob/main/docs/plugins.md#installing-from-github-format):
+Per the canonical
+[install flow](https://github.com/milanpasic92/dev-osd/blob/main/docs/plugins.md#3-install-preview-trust-update-and-remove):
 
-1. In DevOsd, open the plugin installer and enter a GitHub URL:
+1. In DevOsd, open **Settings → Plugins** and enter a GitHub URL:
    `https://github.com/<owner>/<repo>`, optionally with `.git`, a trailing `/`, or
    `/tree/<branch-or-tag>` (for example `https://github.com/you/my-plugin/tree/v1.0.0`).
-2. DevOsd downloads the GitHub codeload zip, safely extracts it, checks that the root contains
-   `devosd-plugin.json` and the entry `plugin.wasm`, validates the manifest against the schema
-   and ABI compatibility (`1.0.0`), and checks the WASM magic `\0asm` (version 1).
-3. Review the trust warning (source URL, plugin id/version, author, allowed HTTP hosts and secret
-   names) before confirming.
-4. Open the plugin's settings, fill in non-secret settings and secrets (stored in Windows
-   Credential Manager under `DevOsd:plugin:<id>:<key>`), and enable the plugin.
+2. Click **Preview install**. DevOsd downloads the GitHub codeload zip, safely extracts it, checks
+   that the root contains `devosd-plugin.json` plus `plugin.wasm` (WASM) or `web/index.html`
+   (web package), validates Manifest v2 against the schema, `version` SemVer and `apiVersion`
+   compatibility with host ABI `2.0.0`, and validates the WASM module / web package and limits.
+3. Review the runtime-aware trust warning:
+   - WASM: source URL, plugin id/version, author, runtime `wasm`, sandboxed WebAssembly, exact
+     allowed HTTP hosts and declared secrets; third-party code from GitHub not reviewed by DevOsd.
+   - Web: source URL, plugin id/version, author, runtime `web`, and an explicit warning that it is
+     **trusted local HTML/JS/WebView2 code with direct internet access to arbitrary HTTPS hosts**
+     (remote scripts, media and iframes, no network allowlist) and can read/write declared secrets
+     and its own storage; third-party code not reviewed by DevOsd.
+4. Confirm install. Installed layout:
 
-Installed layout:
+   ```text
+   WASM: %APPDATA%\DevOsd\plugins\<id>\devosd-plugin.json + plugin.wasm
+   Web:  %APPDATA%\DevOsd\plugins\<id>\devosd-plugin.json + web\...
+   ```
 
-```text
-%APPDATA%\DevOsd\plugins\<id>\
-  devosd-plugin.json
-  plugin.wasm
-```
+5. Configure non-secret settings in the plugin's generated settings form (stored in
+   `%APPDATA%\DevOsd\config.json` under `plugins.<id>.settings`) and secrets in Windows Credential
+   Manager (`DevOsd:plugin:<id>:<key>`). For web plugins with `settingsEntry`, use **Open settings**
+   in the Plugins tab to open the separate host-owned settings window (the main panel is not
+   navigated away); the host does not provide a built-in provider-specific API-key wizard, so the
+   plugin's own settings page should guide key setup.
 
-Updates are manual: rebuild, update the root files and tag, then re-install from the URL. There
-are no automatic updates and no plugin catalog in ABI v1.
-
-> Note: the DevOsd plugin installer UI and settings UI are implemented in separate core work
-> packages. On this branch the build/validation path is fully working; the end-to-end
-> "install from GitHub URL inside DevOsd" check is pending those packages.
+Updates are manual: rebuild/commit/tag the plugin repo, then use **Update** in DevOsd (or reinstall
+from the URL). DevOsd preserves settings and secrets for the same `id`. There are no automatic
+updates and no remote plugin catalog. Web plugins require Microsoft Edge WebView2 Runtime on the
+machine; if it is missing the panel shows an error and the rest of the OSD keeps running.
 
 ## Next steps
 
-- [Example `hello` plugin](https://github.com/milanpasic92/dev-osd-plugin-sdk/tree/main/examples/hello)
+- [Example `hello` WASM plugin](https://github.com/milanpasic92/dev-osd-plugin-sdk/tree/main/examples/hello)
+- [Example `web-panel` static web plugin](https://github.com/milanpasic92/dev-osd-plugin-sdk/tree/main/examples/web-panel)
+- [Web plugin template](https://github.com/milanpasic92/dev-osd-plugin-sdk/tree/main/templates/web)
+- [ABI and output reference](abi.md)
 - [Manifest reference](manifest.md)
 - [Host functions and capabilities](host-functions.md)
 - [Security model](security.md)
+- [Troubleshooting](troubleshooting.md)

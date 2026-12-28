@@ -1,0 +1,28 @@
+/* SPDX-License-Identifier: MIT — DevOsd web plugin example styles. */
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  padding: 10px;
+  background: #121212;
+  color: #abb2bf;
+  font: 13px/1.4 Consolas, "Cascadia Mono", monospace;
+}
+#app { display: flex; flex-direction: column; gap: 8px; }
+h1 { margin: 0; font-size: 14px; color: #e5c07b; }
+h2 { margin: 0 0 4px; font-size: 12px; color: #61afef; }
+p { margin: 0; }
+.muted { color: #7f848e; font-size: 12px; }
+.notice { padding: 6px 8px; border-radius: 4px; background: #3a2f1f; color: #e5c07b; }
+.notice.ok { background: #243326; color: #98c379; }
+.notice.crit { background: #3a2326; color: #e06c75; }
+.card { padding: 8px; border-radius: 4px; background: #1b1d23; border: 1px solid #2a2f3a; }
+.row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+button {
+  background: #2a2f3a; color: #abb2bf; border: 1px solid #3e4451;
+  border-radius: 3px; padding: 3px 8px; font: inherit; cursor: pointer;
+}
+button:hover { border-color: #61afef; }
+a { color: #61afef; }
+input { background: #121212; color: #abb2bf; border: 1px solid #3e4451; padding: 4px 6px; font: inherit; }
+.hidden { display: none; }
+footer { display: flex; align-items: center; gap: 8px; }

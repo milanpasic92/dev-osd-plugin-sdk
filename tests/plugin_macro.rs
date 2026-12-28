@@ -1,22 +1,21 @@
 // SPDX-License-Identifier: MIT
 
-//! Integration tests for the `#[devosd::plugin]` macro: manifest generation from Rust
-//! attributes, all seven setting types, embedded marker bytes and the generated ABI v1 glue.
+//! Integration tests for the `#[devosd::plugin]` macro: Manifest v2 generation from Rust
+//! attributes, all seven setting types, embedded marker bytes and the generated WASM v2 glue.
 
 extern crate dev_osd_plugin_sdk as devosd;
 
-use devosd::{Context, Result, Section, Severity};
+use devosd::{Context, Highlight, Item, PluginOutput, Result, Summary, Tone, View};
 use serde_json::Value;
 
 #[devosd::plugin(
     id = "macro-test",
     name = "Macro Test Plugin",
-    description = "Tests manifest generation from Rust attributes.",
+    description = "Tests Manifest v2 generation from Rust attributes.",
     author = "tester",
     license = "MIT",
     homepage = "https://github.com/tester/macro-test",
-    api_version = "^1.0.0",
-    refresh_seconds = 30,
+    api_version = "^2.0.0",
     section(title = "Macro Test", max_rows = 5),
     http = ["api.example.com"],
     settings = [
@@ -51,24 +50,38 @@ use serde_json::Value;
         list(key = "tags", label = "Tags", default = ["archived"]),
     ],
 )]
-fn fetch(ctx: &Context) -> Result<Section> {
+fn fetch(ctx: &Context) -> Result<PluginOutput> {
     let name = ctx.string("name").unwrap_or("nobody");
     if name == "fail" {
         return Err("requested failure".into());
     }
-    let mut section = Section::new().with_summary(format!("name={name}"), Severity::Ok);
+    let mut view = View::new().with_summary_item(
+        Summary::with_tone(format!("name={name}"), Tone::Ok)
+            .changed(true)
+            .highlight(Highlight::Warn),
+    );
+    if name == "many" {
+        for index in 0..7 {
+            view = view.with_item(Item::new(format!("item {index}")));
+        }
+        return Ok(PluginOutput::new(view));
+    }
     if ctx.bool("enabled").unwrap_or(false) {
-        section = section.with_row(
-            format!(
+        view = view.with_item(
+            Item::new(format!(
                 "count={} mode={} fields={}",
                 ctx.number("count").unwrap_or(0.0),
                 ctx.string("mode").unwrap_or("?"),
                 ctx.string_list("fields").join("+")
-            ),
-            Severity::Warn,
+            ))
+            .id("status")
+            .label("INFO")
+            .value("v2")
+            .tone(Tone::Warn)
+            .highlight(Highlight::Ok),
         );
     }
-    Ok(section)
+    Ok(PluginOutput::new(view).with_next_refresh_seconds(30))
 }
 
 mod tests {
@@ -80,13 +93,14 @@ mod tests {
         assert_eq!(manifest["id"], "macro-test");
         assert_eq!(manifest["name"], "Macro Test Plugin");
         assert_eq!(manifest["version"], env!("CARGO_PKG_VERSION"));
-        assert_eq!(manifest["apiVersion"], "^1.0.0");
-        assert_eq!(manifest["description"], "Tests manifest generation from Rust attributes.");
+        assert_eq!(manifest["apiVersion"], "^2.0.0");
+        assert_eq!(manifest["description"], "Tests Manifest v2 generation from Rust attributes.");
         assert_eq!(manifest["author"], "tester");
         assert_eq!(manifest["license"], "MIT");
         assert_eq!(manifest["homepage"], "https://github.com/tester/macro-test");
+        assert_eq!(manifest["runtime"], "wasm");
         assert_eq!(manifest["entry"], "plugin.wasm");
-        assert_eq!(manifest["refreshSeconds"], 30);
+        assert!(manifest.get("refreshSeconds").is_none());
         assert_eq!(manifest["capabilities"]["http"], serde_json::json!(["api.example.com"]));
         assert_eq!(
             manifest["capabilities"]["secrets"],
@@ -96,6 +110,7 @@ mod tests {
             manifest["section"],
             serde_json::json!({ "title": "Macro Test", "maxRows": 5 })
         );
+        assert!(manifest.get("settingsEntry").is_none());
 
         let settings = manifest["settings"].as_array().unwrap();
         assert_eq!(settings.len(), 7);
@@ -131,6 +146,7 @@ mod tests {
         assert_eq!(settings[5]["options"][0]["label"], "Due date");
         assert_eq!(settings[6]["default"], serde_json::json!(["archived"]));
         assert!(settings[6].get("options").is_none());
+        assert!(settings[6].get("placeholder").is_none());
     }
 
     #[test]
@@ -147,7 +163,7 @@ mod tests {
     }
 
     #[test]
-    fn abi_fetch_glue_roundtrips_input_and_output() {
+    fn abi_fetch_glue_roundtrips_input_and_v2_output() {
         let input = br#"{"settings":{"name":"Grace","enabled":true,"count":7,"mode":"all","fields":["due","priority"],"tags":["x"]}}"#;
         let input_ptr = __devosd_alloc_export(input.len() as i32);
         assert_ne!(input_ptr, 0);
@@ -158,26 +174,57 @@ mod tests {
 
         let json = read_output(out_ptr);
         let value: Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(value["summary"]["text"], "name=Grace");
-        assert_eq!(value["summary"]["severity"], "ok");
-        assert_eq!(value["rows"][0]["text"], "count=7 mode=all fields=due+priority");
-        assert_eq!(value["rows"][0]["severity"], "warn");
+        assert_eq!(value["nextRefreshSeconds"], 30);
+        assert_eq!(value["view"]["summary"]["text"], "name=Grace");
+        assert_eq!(value["view"]["summary"]["tone"], "ok");
+        assert_eq!(value["view"]["summary"]["changed"], true);
+        assert_eq!(value["view"]["summary"]["highlight"], "warn");
+        assert_eq!(value["view"]["items"][0]["id"], "status");
+        assert_eq!(value["view"]["items"][0]["label"], "INFO");
+        assert_eq!(
+            value["view"]["items"][0]["text"],
+            "count=7 mode=all fields=due+priority"
+        );
+        assert_eq!(value["view"]["items"][0]["value"], "v2");
+        assert_eq!(value["view"]["items"][0]["tone"], "warn");
+        assert_eq!(value["view"]["items"][0]["highlight"], "ok");
+        assert_eq!(value["view"]["items"][0]["changed"], false);
+        assert!(value["view"].get("error").is_none());
     }
 
     #[test]
-    fn abi_fetch_turns_errors_and_bad_input_into_error_json() {
+    fn abi_fetch_turns_errors_and_bad_input_into_view_error_json() {
         let input = br#"{"settings":{"name":"fail"}}"#;
         let input_ptr = __devosd_alloc_export(input.len() as i32);
         assert!(unsafe { devosd::__private::write_buffer(input_ptr, 0, input) });
         let out_ptr = __devosd_fetch_export(input_ptr, input.len() as i32);
         __devosd_free_export(input_ptr, input.len() as i32);
         let value: Value = serde_json::from_str(&read_output(out_ptr)).unwrap();
-        assert_eq!(value["error"], "requested failure");
+        assert_eq!(value["view"]["error"], "requested failure");
+        assert!(value.get("error").is_none());
 
         let out_ptr = __devosd_fetch_export(0, 0);
         assert_ne!(out_ptr, 0);
         let value: Value = serde_json::from_str(&read_output(out_ptr)).unwrap();
-        assert!(value["error"].as_str().unwrap().contains("missing plugin input"));
+        assert!(value["view"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("missing plugin input"));
+    }
+
+    #[test]
+    fn output_normalization_is_applied_by_macro_glue() {
+        // `max_rows = 5`: first seven items from a view are truncated to five.
+        let input = br#"{"settings":{"name":"many","enabled":true}}"#;
+        let input_ptr = __devosd_alloc_export(input.len() as i32);
+        assert!(unsafe { devosd::__private::write_buffer(input_ptr, 0, input) });
+        let out_ptr = __devosd_fetch_export(input_ptr, input.len() as i32);
+        __devosd_free_export(input_ptr, input.len() as i32);
+        let value: Value = serde_json::from_str(&read_output(out_ptr)).unwrap();
+        let items = value["view"]["items"].as_array().unwrap();
+        assert_eq!(items.len(), 5);
+        assert_eq!(items[4]["text"], "item 4");
+        assert!(value.get("nextRefreshSeconds").is_none());
     }
 
     #[test]

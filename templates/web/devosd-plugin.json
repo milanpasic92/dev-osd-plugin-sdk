@@ -1,0 +1,29 @@
+{
+  "id": "web-template",
+  "name": "Web Template",
+  "version": "0.1.0",
+  "apiVersion": "^2.0.0",
+  "description": "Minimal static DevOsd web plugin template (runtime: web).",
+  "author": "your-handle",
+  "license": "MIT",
+  "homepage": "https://github.com/your-handle/web-template",
+  "runtime": "web",
+  "entry": "web/index.html",
+  "settingsEntry": "web/settings.html",
+  "capabilities": {
+    "secrets": ["api_token"]
+  },
+  "settings": [
+    {
+      "key": "greeting",
+      "label": "Greeting",
+      "type": "string",
+      "required": false,
+      "default": "Hello from my web plugin"
+    }
+  ],
+  "section": {
+    "title": "Web Template",
+    "height": 360
+  }
+}

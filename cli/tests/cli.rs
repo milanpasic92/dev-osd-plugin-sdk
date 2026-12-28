@@ -33,13 +33,13 @@ fn valid_manifest() -> Value {
         "id": "demo",
         "name": "Demo",
         "version": "1.0.0",
-        "apiVersion": "^1.0.0",
+        "apiVersion": "^2.0.0",
         "description": "Demo plugin",
         "author": "tester",
         "license": "MIT",
         "homepage": "https://example.com/demo",
+        "runtime": "wasm",
         "entry": "plugin.wasm",
-        "refreshSeconds": 60,
         "capabilities": { "http": ["api.example.com"], "secrets": ["api_token"] },
         "settings": [
             { "key": "api_token", "label": "Token", "type": "secret", "required": true },
@@ -93,8 +93,8 @@ fn validate_rejects_invalid_manifests_with_clear_errors() {
         ),
         (
             "incompatible apiVersion",
-            Box::new(|m| m["apiVersion"] = json!("^2.0.0")),
-            "not compatible with DevOsd plugin ABI 1.0.0",
+            Box::new(|m| m["apiVersion"] = json!("^1.0.0")),
+            "not compatible with DevOsd plugin ABI 2.0.0",
         ),
         (
             "secret with default",
@@ -102,9 +102,18 @@ fn validate_rejects_invalid_manifests_with_clear_errors() {
             "secret fields must not have a default",
         ),
         (
-            "refreshSeconds 5",
-            Box::new(|m| m["refreshSeconds"] = json!(5)),
-            "refreshSeconds must be >= 10",
+            "legacy refreshSeconds",
+            Box::new(|m| m["refreshSeconds"] = json!(60)),
+            "refreshSeconds is not supported in Manifest v2",
+        ),
+        (
+            "web http capability",
+            Box::new(|m| {
+                m["runtime"] = json!("web");
+                m["entry"] = json!("web/index.html");
+                m["section"] = json!({ "title": "Demo", "height": 480 });
+            }),
+            "http",
         ),
         (
             "duplicate setting key",
@@ -138,6 +147,37 @@ fn validate_rejects_invalid_manifests_with_clear_errors() {
             "case '{name}': expected stderr to contain {expected:?}, got:\n{stderr}"
         );
     }
+}
+
+#[test]
+fn validate_accepts_valid_web_manifest() {
+    let temp = tempfile::tempdir().unwrap();
+    let manifest = json!({
+        "id": "web-demo",
+        "name": "Web Demo",
+        "version": "1.0.0",
+        "apiVersion": "^2.0.0",
+        "description": "Web plugin",
+        "author": "tester",
+        "license": "MIT",
+        "homepage": "https://example.com/web-demo",
+        "runtime": "web",
+        "entry": "web/index.html",
+        "settingsEntry": "web/settings.html",
+        "capabilities": { "secrets": ["api_token"] },
+        "settings": [
+            { "key": "api_token", "label": "Token", "type": "secret", "required": true }
+        ],
+        "section": { "title": "Web Demo", "height": 480 }
+    });
+    let path = temp.path().join("web-manifest.json");
+    std::fs::write(&path, serde_json::to_string_pretty(&manifest).unwrap()).unwrap();
+    let out = run_in(temp.path(), &["validate", path.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 #[test]
@@ -179,7 +219,11 @@ fn builds_hello_example() {
     let text = std::fs::read_to_string(&manifest_path).unwrap();
     let manifest = cargo_devosd::validate::validate_manifest_str(&text).unwrap();
     assert_eq!(manifest["id"], "hello");
+    assert_eq!(manifest["runtime"], "wasm");
     assert_eq!(manifest["entry"], "plugin.wasm");
+    assert_eq!(manifest["apiVersion"], "^2.0.0");
+    assert!(manifest.get("refreshSeconds").is_none());
+    assert!(manifest.get("settingsEntry").is_none());
     assert_eq!(
         manifest["capabilities"]["http"],
         json!(["api.github.com"])
@@ -187,6 +231,10 @@ fn builds_hello_example() {
     assert_eq!(
         manifest["capabilities"]["secrets"],
         json!(["api_token"])
+    );
+    assert_eq!(
+        manifest["section"],
+        json!({ "title": "Hello DevOsd", "maxRows": 6 })
     );
     let settings = manifest["settings"].as_array().unwrap();
     let types: Vec<&str> = settings
@@ -223,10 +271,10 @@ fn build_rejects_invalid_api_version_range_from_plugin() {
     let project = temp.path().join("bad-api");
     let lib_path = project.join("src").join("lib.rs");
     let original = std::fs::read_to_string(&lib_path).unwrap();
-    assert!(original.contains("api_version = \"^1.0.0\""));
+    assert!(original.contains("api_version = \"^2.0.0\""));
     std::fs::write(
         &lib_path,
-        original.replace("api_version = \"^1.0.0\"", "api_version = \"not-a-range\""),
+        original.replace("api_version = \"^2.0.0\"", "api_version = \"not-a-range\""),
     )
     .unwrap();
 
@@ -295,6 +343,8 @@ fn scaffolds_and_builds_new_plugin() {
     let manifest = cargo_devosd::validate::validate_manifest_str(&manifest_text).unwrap();
     assert_eq!(manifest["id"], "test-plugin");
     assert_eq!(manifest["author"], "John Doe");
+    assert_eq!(manifest["runtime"], "wasm");
+    assert_eq!(manifest["apiVersion"], "^2.0.0");
     assert_eq!(
         manifest["homepage"],
         "https://github.com/JohnDoe/test-plugin"

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 
-//! `cargo devosd new` / `cargo devosd init`: scaffold a plugin project from `templates/minimal`
-//! (embedded into the CLI binary so installed binaries work anywhere).
+//! `cargo devosd new` / `cargo devosd init`: scaffold a WASM plugin project from
+//! `templates/minimal` (embedded into the CLI binary so installed binaries work anywhere). Static
+//! web plugins use `templates/web/` instead and need no build step.
 
 use std::path::{Path, PathBuf};
 

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Web Template — DevOsd</title>
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <!-- Plugin-owned CSP: extend connect-src/frame-src/img-src/media-src/script-src for your hosts.
+       Do not use connect-src 'none' if your plugin needs the network. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="app">
+    <h1 id="title">Web Template</h1>
+    <p id="greeting" class="muted">Loading…</p>
+    <p id="notice" class="notice hidden" role="status"></p>
+
+    <section class="card">
+      <h2>Bridge</h2>
+      <p class="muted">Edit <code>web/app.js</code> to call <code>window.devosd</code>:
+        <code>info()</code>, <code>storage.get/set/remove</code>,
+        <code>secret.get/set/delete</code>, <code>log</code>, optional
+        <code>openExternal</code>.</p>
+      <button id="bump" type="button">Increment stored counter</button>
+      <span>Count: <strong id="counter">…</strong></span>
+    </section>
+
+    <section class="card">
+      <h2>Settings</h2>
+      <p class="muted">This template ships a separate settings page
+        (<code>web/settings.html</code>, manifest <code>settingsEntry</code>). Open it with
+        <strong>Open settings</strong> in the Plugins tab. Remove <code>settingsEntry</code> and
+        <code>web/settings.html</code> if you do not need one.</p>
+      <p class="muted">Declared secret <code>api_token</code>: <strong id="secret-status">…</strong></p>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

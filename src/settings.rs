@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 //! Settings schema types. Plugin authors normally declare settings inside
-//! `#[devosd::plugin(settings = [ ... ])]`; the macro generates the manifest JSON. The types
+//! `#[devosd::plugin(settings = [ ... ])]`; the macro generates the Manifest v2 JSON. The types
 //! here mirror the manifest schema for documentation, tooling and tests.
 //!
 //! The types and validation logic are shared with the proc macro through the internal

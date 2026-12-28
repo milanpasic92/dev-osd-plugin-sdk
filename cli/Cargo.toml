@@ -3,7 +3,7 @@ name = "cargo-devosd"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "CLI for building, validating and scaffolding DevOsd plugins (ABI v1)"
+description = "CLI for building, validating and scaffolding DevOsd plugins (plugin model v2)"
 repository = "https://github.com/milanpasic92/dev-osd-plugin-sdk"
 
 [lib]

@@ -1,10 +1,12 @@
 # Examples
 
-Example DevOsd plugins built with the SDK.
+Example DevOsd plugins for plugin model v2 (host ABI 2.0.0).
 
-| Example | Description |
-| --- | --- |
-| [`hello`](hello/) | HTTP request via `http_request` (`api.github.com`) with `secret`, `string` and `select` settings. Build with `cargo devosd build --path examples/hello`. |
+| Example | Runtime | Description |
+| --- | --- | --- |
+| [`hello`](hello/) | `wasm` | HTTP request via `http_request` (`api.github.com`) with `secret`, `string` and `select` settings, returning a v2 `view` (`PluginOutput` with `nextRefreshSeconds`, summary, stable-id items, tones/highlights). Build with `cargo devosd build --path examples/hello`. |
+| [`web-panel`](web-panel/) | `web` | Complete static web plugin (`devosd-plugin.json` + `web/`): no build step; `window.devosd` bridge storage/info/secret/log/`openExternal`, separate `web/settings.html` settings page (`settingsEntry`), plugin-owned CSP example. Validate manifest with `cargo devosd validate examples/web-panel/devosd-plugin.json`. |
 
 The Notion plugin referenced by the core specification is a separate repository
-(`milanpasic92/dev-osd-plugin-notion`).
+(`milanpasic92/dev-osd-plugin-notion`); the complete real-world web plugin with API-key setup and
+embedded YouTube playback is `https://github.com/milanpasic92/dev-osd-plugin-youtube`.

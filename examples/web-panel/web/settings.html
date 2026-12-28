@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Web Panel Example — Settings</title>
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="app">
+    <h1>Web Panel Example — Settings</h1>
+    <p class="muted">This separate settings page runs in its own host-owned WebView2 window on the
+      same plugin origin <code>https://plugin.devosd.example/</code> and profile; closing it leaves
+      the main panel and media running.</p>
+
+    <section class="card">
+      <h2>Secret <code>demo_token</code></h2>
+      <p class="muted">Stored in Windows Credential Manager as
+        <code>DevOsd:plugin:web-panel:demo_token</code>; never shown again and never written to
+        <code>config.json</code>, storage or logs.</p>
+      <p>Status: <strong id="secret-status">checking…</strong></p>
+      <div class="row">
+        <input id="secret-input" type="password" autocomplete="off" placeholder="Enter new token">
+        <button id="save-secret" type="button">Save key</button>
+        <button id="clear-secret" type="button">Clear key</button>
+        <button id="test-secret" type="button">Check presence</button>
+      </div>
+      <p id="secret-note" class="notice hidden" role="status"></p>
+    </section>
+
+    <section class="card">
+      <h2>Manifest setting snapshot</h2>
+      <p class="muted">Non-secret manifest <code>settings</code> are edited in the host Plugins
+        settings form and read here via <code>plugin.info().settings</code>.</p>
+      <pre id="settings-json" class="muted">…</pre>
+    </section>
+
+    <footer>
+      <button id="close-settings" type="button">Close settings</button>
+      <span id="close-note" class="muted"></span>
+    </footer>
+  </main>
+  <script src="settings.js"></script>
+</body>
+</html>

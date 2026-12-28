@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 
-//! Manifest validation against the bundled JSON Schema plus ABI-specific rules that JSON Schema
-//! cannot express (SemVer range parsing/compatibility, duplicate setting keys, clear error text
-//! for common mistakes).
+//! Manifest validation against the bundled Manifest v2 JSON Schema (plugin model v2) plus rules
+//! that JSON Schema cannot express (SemVer range parsing/compatibility with host ABI 2.0.0,
+//! duplicate setting keys/option values, secret setting keys declared in `capabilities.secrets`
+//! and select/multiselect default membership).
 
 use crate::{ABI_VERSION, SCHEMA_JSON};
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
@@ -140,16 +141,22 @@ fn abi_checks(value: &Value, errors: &mut Vec<String>) {
             Ok(range) => match node_semver::Version::parse(ABI_VERSION) {
                 Ok(host) => {
                     if !range.satisfies(&host) {
-                        errors.push(format!(
+                        let mut message = format!(
                             "apiVersion '{api_version}' is not compatible with DevOsd plugin ABI {ABI_VERSION}"
-                        ));
+                        );
+                        if let Ok(v1) = node_semver::Version::parse("1.0.0") {
+                            if range.satisfies(&v1) {
+                                message.push_str(" (ABI v1 removed)");
+                            }
+                        }
+                        errors.push(message);
                     }
                 }
                 Err(err) => errors.push(format!("internal error parsing host ABI version: {err}")),
             },
         },
         None if !object.contains_key("apiVersion") => {
-            errors.push("apiVersion is required (e.g. \"^1.0.0\")".to_string());
+            errors.push("apiVersion is required (e.g. \"^2.0.0\")".to_string());
         }
         None => errors.push("apiVersion must be a string".to_string()),
     }
@@ -167,9 +174,19 @@ fn abi_checks(value: &Value, errors: &mut Vec<String>) {
         }
     }
 
-    if let Some(refresh) = object.get("refreshSeconds") {
-        check_refresh_seconds(refresh, errors);
+    if object.contains_key("refreshSeconds") {
+        errors.push(String::from(
+            "refreshSeconds is not supported in Manifest v2; return nextRefreshSeconds from devosd_fetch instead",
+        ));
     }
+
+    let declared_secrets: Vec<&str> = object
+        .get("capabilities")
+        .and_then(Value::as_object)
+        .and_then(|capabilities| capabilities.get("secrets"))
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
 
     if let Some(settings) = object.get("settings") {
         if let Some(items) = settings.as_array() {
@@ -182,13 +199,72 @@ fn abi_checks(value: &Value, errors: &mut Vec<String>) {
                             errors.push(format!("duplicate setting key '{key}'"));
                         }
                     }
-                    if field.get("type").and_then(Value::as_str) == Some("secret")
-                        && field.contains_key("default")
-                    {
-                        errors.push(format!(
-                            "setting '{}': secret fields must not have a default",
-                            key.unwrap_or("<unknown>")
-                        ));
+                    let field_type = field.get("type").and_then(Value::as_str);
+                    if field_type == Some("secret") {
+                        if field.contains_key("default") {
+                            errors.push(format!(
+                                "setting '{}': secret fields must not have a default",
+                                key.unwrap_or("<unknown>")
+                            ));
+                        }
+                        if let Some(key) = key {
+                            if !declared_secrets.iter().any(|name| *name == key) {
+                                errors.push(format!(
+                                    "setting '{key}': secret key must be declared in capabilities.secrets"
+                                ));
+                            }
+                        }
+                    }
+                    let mut option_values: Vec<&str> = Vec::new();
+                    if let Some(options) = field.get("options").and_then(Value::as_array) {
+                        let mut seen_options = HashSet::new();
+                        for option in options {
+                            if let Some(value) = option.get("value").and_then(Value::as_str) {
+                                if !seen_options.insert(value.to_string()) {
+                                    errors.push(format!(
+                                        "setting '{}': duplicate option value '{value}'",
+                                        key.unwrap_or("<unknown>")
+                                    ));
+                                }
+                                option_values.push(value);
+                            }
+                        }
+                    }
+                    if let Some(default) = field.get("default") {
+                        match field_type {
+                            Some("select") => {
+                                if let Some(text) = default.as_str() {
+                                    if !option_values.iter().any(|value| *value == text) {
+                                        errors.push(format!(
+                                            "setting '{}': default '{text}' is not one of the select options",
+                                            key.unwrap_or("<unknown>")
+                                        ));
+                                    }
+                                }
+                            }
+                            Some("multiselect") => {
+                                let mut seen_defaults = HashSet::new();
+                                if let Some(values) = default.as_array() {
+                                    for item in values {
+                                        if let Some(text) = item.as_str() {
+                                            if !option_values.iter().any(|value| *value == text) {
+                                                errors.push(format!(
+                                                    "setting '{}': default '{text}' is not one of the multiselect options",
+                                                    key.unwrap_or("<unknown>")
+                                                ));
+                                            }
+                                            if !seen_defaults.insert(text.to_string()) {
+                                                errors.push(format!(
+                                                    "setting '{}': default contains duplicate value '{text}'",
+                                                    key.unwrap_or("<unknown>")
+                                                ));
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
                     }
                 }
             }
@@ -209,35 +285,6 @@ fn abi_checks(value: &Value, errors: &mut Vec<String>) {
             }
         }
     }
-}
-
-fn check_refresh_seconds(refresh: &Value, errors: &mut Vec<String>) {
-    const MIN: i64 = 10;
-    if let Some(seconds) = refresh.as_i64() {
-        if seconds < MIN {
-            errors.push(format!("refreshSeconds must be >= 10 (got {seconds})"));
-        }
-        return;
-    }
-    if let Some(seconds) = refresh.as_u64() {
-        if seconds < MIN as u64 {
-            errors.push(format!("refreshSeconds must be >= 10 (got {seconds})"));
-        }
-        return;
-    }
-    if let Some(seconds) = refresh.as_f64() {
-        if !seconds.is_finite() || seconds.fract() != 0.0 {
-            errors.push(format!(
-                "refreshSeconds must be an integer >= 10 (got {refresh})"
-            ));
-        } else if seconds < MIN as f64 {
-            errors.push(format!("refreshSeconds must be >= 10 (got {seconds})"));
-        }
-        return;
-    }
-    errors.push(format!(
-        "refreshSeconds must be an integer >= 10 (got {refresh})"
-    ));
 }
 
 fn schema_checks(value: &Value, errors: &mut Vec<String>) {
@@ -269,13 +316,13 @@ mod tests {
             "id": "demo",
             "name": "Demo",
             "version": "1.0.0",
-            "apiVersion": "^1.0.0",
+            "apiVersion": "^2.0.0",
             "description": "Demo plugin",
             "author": "tester",
             "license": "MIT",
             "homepage": "https://example.com/demo",
+            "runtime": "wasm",
             "entry": "plugin.wasm",
-            "refreshSeconds": 60,
             "capabilities": { "http": ["api.example.com"], "secrets": ["api_token"] },
             "settings": [
                 { "key": "api_token", "label": "Token", "type": "secret", "required": true },
@@ -285,9 +332,45 @@ mod tests {
         })
     }
 
+    fn valid_web_manifest() -> Value {
+        json!({
+            "id": "web-demo",
+            "name": "Web Demo",
+            "version": "1.0.0",
+            "apiVersion": "^2.0.0",
+            "description": "Web demo plugin",
+            "author": "tester",
+            "license": "MIT",
+            "homepage": "https://example.com/web-demo",
+            "runtime": "web",
+            "entry": "web/index.html",
+            "settingsEntry": "web/settings.html",
+            "capabilities": { "secrets": ["api_token"] },
+            "settings": [
+                { "key": "api_token", "label": "Token", "type": "secret", "required": true },
+                {
+                    "key": "mode",
+                    "label": "Mode",
+                    "type": "select",
+                    "default": "a",
+                    "options": [
+                        { "value": "a", "label": "Option A" },
+                        { "value": "b", "label": "Option B" }
+                    ]
+                }
+            ],
+            "section": { "title": "Web Demo", "height": 480 }
+        })
+    }
+
     #[test]
     fn accepts_valid_manifest() {
         validate_manifest(&valid_manifest()).unwrap();
+    }
+
+    #[test]
+    fn accepts_valid_web_manifest() {
+        validate_manifest(&valid_web_manifest()).unwrap();
     }
 
     #[test]
@@ -305,49 +388,104 @@ mod tests {
     }
 
     #[test]
-    fn rejects_incompatible_api_version() {
+    fn rejects_incompatible_api_version_including_removed_v1() {
         let mut m = valid_manifest();
-        m["apiVersion"] = json!("^2.0.0");
+        m["apiVersion"] = json!("^1.0.0");
+        let errs = validate_manifest(&m).unwrap_err();
+        assert!(errs
+            .iter()
+            .any(|e| e.contains("not compatible with DevOsd plugin ABI 2.0.0")));
+        assert!(errs.iter().any(|e| e.contains("ABI v1 removed")));
+
+        let mut m = valid_manifest();
+        m["apiVersion"] = json!(">=3.0.0");
         let errs = validate_manifest(&m).unwrap_err();
         assert!(errs.iter().any(|e| e.contains("not compatible")));
     }
 
     #[test]
-    fn rejects_secret_default() {
+    fn rejects_legacy_refresh_seconds_with_a_clear_message() {
+        let mut m = valid_manifest();
+        m["refreshSeconds"] = json!(60);
+        let errs = validate_manifest(&m).unwrap_err();
+        assert!(errs
+            .iter()
+            .any(|e| e.contains("refreshSeconds is not supported in Manifest v2")));
+        assert!(errs
+            .iter()
+            .any(|e| e.contains("additional properties") || e.contains("refreshSeconds")));
+    }
+
+    #[test]
+    fn rejects_runtime_specific_manifest_mistakes() {
+        let mut m = valid_manifest();
+        m.as_object_mut().unwrap().remove("runtime");
+        let errs = validate_manifest(&m).unwrap_err();
+        assert!(errs.iter().any(|e| e.contains("runtime")));
+
+        let mut m = valid_web_manifest();
+        m["capabilities"]["http"] = json!(["api.example.com"]);
+        let errs = validate_manifest(&m).unwrap_err();
+        assert!(errs.iter().any(|e| e.contains("http")));
+
+        let mut m = valid_web_manifest();
+        m["section"] = json!({ "title": "Web Demo", "maxRows": 5 });
+        let errs = validate_manifest(&m).unwrap_err();
+        assert!(errs.iter().any(|e| e.contains("height") || e.contains("maxRows")));
+
+        let mut m = valid_manifest();
+        m["settingsEntry"] = json!("web/settings.html");
+        let errs = validate_manifest(&m).unwrap_err();
+        assert!(errs.iter().any(|e| e.contains("settingsEntry")));
+    }
+
+    #[test]
+    fn rejects_secret_default_and_undeclared_secret_key() {
         let mut m = valid_manifest();
         m["settings"][0]["default"] = json!("oops");
         let errs = validate_manifest(&m).unwrap_err();
         assert!(errs
             .iter()
             .any(|e| e.contains("secret fields must not have a default")));
-    }
 
-    #[test]
-    fn rejects_low_or_non_integer_refresh_seconds() {
         let mut m = valid_manifest();
-        m["refreshSeconds"] = json!(5);
-        let errs = validate_manifest(&m).unwrap_err();
-        assert!(errs.iter().any(|e| e.contains("refreshSeconds must be >= 10")));
-
-        m["refreshSeconds"] = json!(5.0);
-        let errs = validate_manifest(&m).unwrap_err();
-        assert!(errs.iter().any(|e| e.contains("refreshSeconds must be >= 10")));
-
-        m["refreshSeconds"] = json!(12.5);
+        m["settings"][1] = json!({ "key": "other_secret", "label": "Other", "type": "secret" });
         let errs = validate_manifest(&m).unwrap_err();
         assert!(errs
             .iter()
-            .any(|e| e.contains("refreshSeconds must be an integer")));
+            .any(|e| e.contains("must be declared in capabilities.secrets")));
     }
 
     #[test]
-    fn accepts_integral_refresh_seconds_json_numbers() {
-        let mut m = valid_manifest();
-        m["refreshSeconds"] = json!(10.0);
-        validate_manifest(&m).unwrap();
+    fn rejects_bad_options_defaults_and_placeholder() {
+        let mut m = valid_web_manifest();
+        m["settings"][1]["options"] = json!([
+            { "value": "a", "label": "A" },
+            { "value": "a", "label": "Duplicate A" }
+        ]);
+        let errs = validate_manifest(&m).unwrap_err();
+        assert!(errs.iter().any(|e| e.contains("duplicate option value")));
+
+        let mut m = valid_web_manifest();
+        m["settings"][1]["default"] = json!("closed");
+        let errs = validate_manifest(&m).unwrap_err();
+        assert!(errs
+            .iter()
+            .any(|e| e.contains("not one of the select options")));
 
         let mut m = valid_manifest();
-        m["refreshSeconds"] = json!(u64::MAX);
+        m["settings"][1] = json!({
+            "key": "count",
+            "label": "Count",
+            "type": "number",
+            "default": 5.0,
+            "placeholder": "nope"
+        });
+        let errs = validate_manifest(&m).unwrap_err();
+        assert!(errs.iter().any(|e| e.contains("placeholder") || e.contains("additional")));
+
+        let mut m = valid_manifest();
+        m["settings"][1] = json!({ "key": "count", "label": "Count", "type": "number", "default": 5.0 });
         validate_manifest(&m).unwrap();
     }
 

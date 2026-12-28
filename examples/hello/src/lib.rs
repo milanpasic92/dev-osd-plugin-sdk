@@ -1,9 +1,11 @@
-//! Hello DevOsd — example plugin (ABI v1).
+//! Hello DevOsd — example plugin (plugin model v2, host ABI 2.0.0).
 //!
 //! Demonstrates an HTTP request via `http_request`, a `secret` setting (stored in Windows
-//! Credential Manager, read with `secret_get`), and `string` + `select` settings.
+//! Credential Manager, read with `secret_get`), and `string` + `select` settings, returning a
+//! declarative v2 `view` with a summary, stable-id items, tones/highlights and an optional
+//! `nextRefreshSeconds`.
 
-use devosd::{Context, HttpRequest, LogLevel, Result, Section, Severity};
+use devosd::{Context, Highlight, HttpRequest, Item, LogLevel, PluginOutput, Result, Tone, View};
 
 fn encode_path_segment(value: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
@@ -27,8 +29,7 @@ fn encode_path_segment(value: &str) -> String {
     author = "milanpasic92",
     license = "MIT",
     homepage = "https://github.com/milanpasic92/dev-osd-plugin-sdk",
-    api_version = "^1.0.0",
-    refresh_seconds = 60,
+    api_version = "^2.0.0",
     section(title = "Hello DevOsd", max_rows = 6),
     http = ["api.github.com"],
     settings = [
@@ -60,18 +61,18 @@ fn encode_path_segment(value: &str) -> String {
         ),
     ],
 )]
-fn fetch(ctx: &Context) -> Result<Section> {
+fn fetch(ctx: &Context) -> Result<PluginOutput> {
     let username = ctx.string("username").unwrap_or("octocat");
-    let view = ctx.string("view").unwrap_or("profile");
+    let view_mode = ctx.string("view").unwrap_or("profile");
     let token = ctx.secret_get("api_token");
     let encoded_username = encode_path_segment(username);
 
-    let url = if view == "repos" {
+    let url = if view_mode == "repos" {
         format!("https://api.github.com/users/{encoded_username}/repos?per_page=5&sort=updated")
     } else {
         format!("https://api.github.com/users/{encoded_username}")
     };
-    let mut request = HttpRequest::get(&url).header("User-Agent", "DevOsd-Hello-Plugin/1.0");
+    let mut request = HttpRequest::get(&url).header("User-Agent", "DevOsd-Hello-Plugin/2.0");
     if let Some(token) = token {
         request = request.header("Authorization", format!("Bearer {token}"));
     }
@@ -80,23 +81,27 @@ fn fetch(ctx: &Context) -> Result<Section> {
         Ok(response) => response,
         Err(error) => {
             ctx.log(LogLevel::Warn, &format!("HTTP request failed: {error}"));
-            return Ok(Section::from_error(format!("Request failed: {error}")));
+            return Ok(PluginOutput::from_error(format!("Request failed: {error}")));
         }
     };
 
     if !response.is_success() {
-        return Ok(Section::from_error(format!(
+        return Ok(PluginOutput::from_error(format!(
             "GitHub API returned HTTP {}",
             response.status
         )));
     }
 
     let value = response.json()?;
-    if view == "repos" {
+    let view = if view_mode == "repos" {
         let repos = value.as_array().cloned().unwrap_or_default();
-        let mut section = Section::new().with_summary(
-            format!("{username}: {} repositories (top {})", repos.len(), repos.len().min(5)),
-            Severity::Ok,
+        let mut view = View::new().with_summary(
+            format!(
+                "{username}: {} repositories (top {})",
+                repos.len(),
+                repos.len().min(5)
+            ),
+            Tone::Ok,
         );
         for (index, repo) in repos.iter().take(5).enumerate() {
             let name = repo
@@ -107,12 +112,19 @@ fn fetch(ctx: &Context) -> Result<Section> {
                 .get("stargazers_count")
                 .and_then(|v| v.as_u64())
                 .unwrap_or(0);
-            section = section.with_row(
-                format!("{}. {name} ({stars} stars)", index + 1),
-                Severity::Neutral,
+            let id = repo
+                .get("id")
+                .and_then(|v| v.as_u64())
+                .map(|id| format!("repo-{id}"))
+                .unwrap_or_else(|| format!("repo-{}", index + 1));
+            view = view.with_item(
+                Item::new(name)
+                    .id(id)
+                    .label(format!("{}", index + 1))
+                    .value(format!("{stars} stars")),
             );
         }
-        Ok(section)
+        view
     } else {
         let login = value
             .get("login")
@@ -127,11 +139,28 @@ fn fetch(ctx: &Context) -> Result<Section> {
             .get("followers")
             .and_then(|v| v.as_u64())
             .unwrap_or(0);
-        Ok(Section::new()
-            .with_summary(format!("{name} (@{login})"), Severity::Ok)
-            .with_row(format!("Public repositories: {public_repos}"), Severity::Neutral)
-            .with_row(format!("Followers: {followers}"), Severity::Neutral))
-    }
+        View::new()
+            .with_summary(format!("{name} (@{login})"), Tone::Ok)
+            .with_item(
+                Item::new("Public repositories")
+                    .id("public-repos")
+                    .label("REPOS")
+                    .value(public_repos.to_string())
+                    .highlight(if public_repos == 0 {
+                        Highlight::Warn
+                    } else {
+                        Highlight::None
+                    }),
+            )
+            .with_item(
+                Item::new("Followers")
+                    .id("followers")
+                    .label("FOLLOWERS")
+                    .value(followers.to_string()),
+            )
+    };
+
+    Ok(PluginOutput::new(view).with_next_refresh_seconds(60))
 }
 
 #[cfg(test)]
