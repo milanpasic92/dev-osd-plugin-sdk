@@ -1,0 +1,286 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/milanpasic92/dev-osd/spec/plugin.schema.json",
+  "title": "DevOsd plugin manifest (devosd-plugin.json)",
+  "description": "Canonical manifest schema for DevOsd plugins. See docs/plugins.md for package layout, ABI v1, host functions, capabilities and install flow.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "name",
+    "version",
+    "apiVersion",
+    "description",
+    "author",
+    "license",
+    "homepage",
+    "entry",
+    "capabilities",
+    "section"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "description": "Stable lowercase kebab-case plugin identifier; also the install directory name under %APPDATA%\\DevOsd\\plugins\\.",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+    },
+    "name": {
+      "type": "string",
+      "description": "Human-readable plugin display name.",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "version": {
+      "type": "string",
+      "description": "Plugin version (SemVer 2.0.0).",
+      "minLength": 5,
+      "maxLength": 64,
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$"
+    },
+    "apiVersion": {
+      "type": "string",
+      "description": "SemVer range of the DevOsd plugin ABI the plugin requires (e.g. '^1.0.0'); host checks it against its own ABI version (1.0.0 for ABI v1).",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[0-9A-Za-z.*^~<>=|+\\- ]+$"
+    },
+    "description": {
+      "type": "string",
+      "description": "Short description shown in the plugin list and install confirmation.",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "author": {
+      "type": "string",
+      "description": "Plugin author name or handle.",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "license": {
+      "type": "string",
+      "description": "SPDX license identifier or expression (e.g. 'MIT').",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "homepage": {
+      "type": "string",
+      "description": "HTTPS homepage or source repository URL.",
+      "pattern": "^https://[^\\s]+$",
+      "maxLength": 300
+    },
+    "entry": {
+      "type": "string",
+      "description": "WASM entry file relative to the plugin directory. ABI v1 requires the literal file name 'plugin.wasm'.",
+      "const": "plugin.wasm"
+    },
+    "refreshSeconds": {
+      "type": "integer",
+      "description": "Poll interval in seconds (optional; default 60, minimum 10).",
+      "minimum": 10,
+      "default": 60
+    },
+    "capabilities": {
+      "type": "object",
+      "description": "Host capabilities granted to the plugin; anything not listed is denied.",
+      "additionalProperties": false,
+      "required": ["http", "secrets"],
+      "properties": {
+        "http": {
+          "type": "array",
+          "description": "Allowlisted lowercase hostnames (no scheme, port or path). Requests must target https://<host> on port 443.",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$"
+          }
+        },
+        "secrets": {
+          "type": "array",
+          "description": "Allowlisted secret names. Stored in Windows Credential Manager as DevOsd:plugin:<id>:<name>.",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-z0-9][a-z0-9_-]*$"
+          }
+        }
+      }
+    },
+    "settings": {
+      "type": "array",
+      "description": "Ordered list of settings fields rendered by the host settings UI; keys must be unique.",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/settingField"
+      }
+    },
+    "section": {
+      "type": "object",
+      "description": "OSD section rendered by the host for this plugin.",
+      "additionalProperties": false,
+      "required": ["title", "maxRows"],
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Section title; host renders it as '--- <title> ---'.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "maxRows": {
+          "type": "integer",
+          "description": "Maximum number of rows the plugin may return and the host renders (hard cap 64).",
+          "minimum": 1,
+          "maximum": 64
+        }
+      }
+    }
+  },
+  "$defs": {
+    "settingField": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "label", "type"],
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "Stable setting key, unique within the plugin manifest.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9][a-z0-9_-]*$"
+        },
+        "label": {
+          "type": "string",
+          "description": "Label shown in the settings UI.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "type": {
+          "type": "string",
+          "enum": ["string", "secret", "bool", "number", "select", "multiselect", "list"]
+        },
+        "required": {
+          "type": "boolean",
+          "description": "Whether the plugin requires a value for this setting before fetching (default false)."
+        },
+        "default": {
+          "description": "Default value; type must match the field type. Ignored for secret fields.",
+          "oneOf": [
+            { "type": "string" },
+            { "type": "number" },
+            { "type": "boolean" },
+            { "type": "array", "items": { "type": "string" } }
+          ]
+        },
+        "options": {
+          "type": "array",
+          "description": "Allowed options for select/multiselect fields (required for those types).",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["value", "label"],
+            "properties": {
+              "value": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              }
+            }
+          }
+        },
+        "description": {
+          "type": "string",
+          "description": "Helper text shown under the field.",
+          "maxLength": 500
+        },
+        "placeholder": {
+          "type": "string",
+          "description": "Placeholder text for text/secret inputs.",
+          "maxLength": 120
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "type": { "enum": ["string", "secret", "select"] } },
+            "required": ["type"]
+          },
+          "then": {
+            "properties": { "default": { "type": "string" } }
+          },
+          "else": {
+            "properties": {
+              "default": {
+                "oneOf": [
+                  { "type": "number" },
+                  { "type": "boolean" },
+                  { "type": "array", "items": { "type": "string" } }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "type": { "const": "secret" } },
+            "required": ["type"]
+          },
+          "then": {
+            "not": { "required": ["default"] }
+          }
+        },
+        {
+          "if": {
+            "properties": { "type": { "const": "bool" } },
+            "required": ["type"]
+          },
+          "then": {
+            "properties": { "default": { "type": "boolean" } }
+          }
+        },
+        {
+          "if": {
+            "properties": { "type": { "const": "number" } },
+            "required": ["type"]
+          },
+          "then": {
+            "properties": { "default": { "type": "number" } }
+          }
+        },
+        {
+          "if": {
+            "properties": { "type": { "enum": ["multiselect", "list"] } },
+            "required": ["type"]
+          },
+          "then": {
+            "properties": {
+              "default": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "type": { "enum": ["select", "multiselect"] } },
+            "required": ["type"]
+          },
+          "then": {
+            "required": ["options"]
+          },
+          "else": {
+            "not": { "required": ["options"] }
+          }
+        }
+      ]
+    }
+  }
+}

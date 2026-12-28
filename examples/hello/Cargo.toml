@@ -1,0 +1,19 @@
+[package]
+name = "hello"
+version = "1.0.0"
+edition = "2024"
+license = "MIT"
+description = "DevOsd hello example plugin: HTTP request with secret, string and select settings"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+devosd = { package = "dev-osd-plugin-sdk", path = "../.." }
+
+[workspace]
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
