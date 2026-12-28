@@ -35,17 +35,17 @@
     },
     "version": {
       "type": "string",
-      "description": "Plugin version (SemVer 2.0.0: MAJOR.MINOR.PATCH[-prerelease][+build]).",
+      "description": "Plugin version (strict SemVer 2.0.0: MAJOR.MINOR.PATCH[-prerelease][+build]; numeric components and numeric prerelease identifiers have no leading zeros, and prerelease/build identifiers are non-empty dot-separated [0-9A-Za-z-] identifiers; host version length 5-64 chars).",
       "minLength": 5,
       "maxLength": 64,
-      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$"
+      "pattern": "^(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
     },
     "apiVersion": {
       "type": "string",
-      "description": "SemVer range of the DevOsd plugin ABI the plugin requires (e.g. '^2.0.0'). Must match the host plugin ABI 2.0.0; ABI v1 is removed.",
+      "description": "SemVer range of the DevOsd plugin ABI the plugin requires (e.g. '^2.0.0'). Must match the host plugin ABI 2.0.0; ABI v1 is removed. Range syntax is parsed by the host/CLI (node-semver-like): partial versions (2, 2.0), comparators (=, >, >=, <, <=), caret/tilde (^, ~), wildcards (*, x, X; trailing only), optional lowercase 'v' prefix, optional -prerelease/+build on versions, whitespace = AND and '||' = OR; hyphen ranges, consecutive operators, leading zeros in numeric components and malformed tokens (e.g. 'foo' or '1.2.3.4') are rejected. The schema pattern mirrors the accepted range syntax; compatibility with host ABI 2.0.0 is enforced by the host/CLI, not the schema.",
       "minLength": 1,
       "maxLength": 64,
-      "pattern": "^[0-9A-Za-z.*^~<>=|+\\- ]+$"
+      "pattern": "^\\s*(?:(?:>=|<=|>|<|=|\\^|~)\\s*)?v?(?:(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?|(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)|(?:0|[1-9][0-9]*)\\.[*xX](?:\\.[*xX])?|(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.[*xX]|(?:0|[1-9][0-9]*)|[*xX](?:\\.[*xX]){0,2})(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\s+(?:(?:>=|<=|>|<|=|\\^|~)\\s*)?v?(?:(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?|(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)|(?:0|[1-9][0-9]*)\\.[*xX](?:\\.[*xX])?|(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.[*xX]|(?:0|[1-9][0-9]*)|[*xX](?:\\.[*xX]){0,2})(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?)*(?:\\s*\\|\\|\\s*(?:(?:>=|<=|>|<|=|\\^|~)\\s*)?v?(?:(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?|(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)|(?:0|[1-9][0-9]*)\\.[*xX](?:\\.[*xX])?|(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.[*xX]|(?:0|[1-9][0-9]*)|[*xX](?:\\.[*xX]){0,2})(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\s+(?:(?:>=|<=|>|<|=|\\^|~)\\s*)?v?(?:(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?|(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)|(?:0|[1-9][0-9]*)\\.[*xX](?:\\.[*xX])?|(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.[*xX]|(?:0|[1-9][0-9]*)|[*xX](?:\\.[*xX]){0,2})(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?)*)*\\s*$"
     },
     "description": {
       "type": "string",
@@ -179,10 +179,10 @@
   "$defs": {
     "settingsEntry": {
       "type": "string",
-      "description": "Web runtime only (forbidden for runtime \"wasm\"): relative path under web/ to the separate settings page, e.g. \"web/settings.html\". Must end in .html, resolve under web/ with no traversal or hidden segments, exist as a regular file, and differ from entry.",
+      "description": "Web runtime only (forbidden for runtime \"wasm\"): relative path under web/ to the separate settings page, e.g. \"web/settings.html\". Must end in .html, resolve under web/ with no traversal or hidden segments, exist as a regular file, and differ from entry. Limit is 240 UTF-8 bytes relative to the plugin root; the schema restricts path characters to ASCII so maxLength 240 equals bytes (the host additionally rejects Windows-reserved device names and segments ending in dot/space).",
       "minLength": 10,
       "maxLength": 240,
-      "pattern": "^web/(?:[^./\\\\:<>\"|?*\\u0000-\\u001F][^/\\\\:<>\"|?*\\u0000-\\u001F]*/)*[^./\\\\:<>\"|?*\\u0000-\\u001F][^/\\\\:<>\"|?*\\u0000-\\u001F]*\\.html$",
+      "pattern": "^web/(?:[^./\\\\:<>\"|?*\\u0000-\\u001F\\u007F-\\uFFFF][^/\\\\:<>\"|?*\\u0000-\\u001F\\u007F-\\uFFFF]*/)*[^./\\\\:<>\"|?*\\u0000-\\u001F\\u007F-\\uFFFF][^/\\\\:<>\"|?*\\u0000-\\u001F\\u007F-\\uFFFF]*\\.html$",
       "not": { "const": "web/index.html" }
     },
     "sectionWasm": {
@@ -254,11 +254,11 @@
           "description": "Whether the host requires a non-missing value before running/refreshing the plugin (default false)."
         },
         "default": {
-          "description": "Default value; must match the field type (string/select: string, bool: boolean, number: finite JSON number, multiselect/list: array of strings). Forbidden for secret fields."
+          "description": "Default value; must match the field type (string/select: string, bool: boolean, number: finite JSON number, multiselect/list: array of strings). Forbidden for secret fields. For select, the default must equal one of this field's declared options[].value strings; for multiselect, each entry must equal a declared options[].value string and entries must be unique (select/multiselect membership and uniqueness are enforced by the host/CLI, not expressible in JSON Schema)."
         },
         "options": {
           "type": "array",
-          "description": "Allowed options; required and non-empty for select/multiselect, forbidden for every other type. Values must be unique. Each option has { value, label }, both 1-120 characters.",
+          "description": "Allowed options; required and non-empty for select/multiselect, forbidden for every other type. Values must be unique (unique values are enforced by the host/CLI; uniqueItems here only rejects identical option objects). Each option has { value, label }, both 1-120 characters.",
           "minItems": 1,
           "uniqueItems": true,
           "items": {
@@ -358,7 +358,10 @@
           },
           "then": {
             "properties": {
-              "default": { "type": "string" }
+              "default": {
+                "type": "string",
+                "description": "For select fields: must equal one of this field's declared options[].value strings (host/CLI-enforced; JSON Schema cannot cross-reference sibling option values)."
+              }
             },
             "required": ["options"],
             "not": { "required": ["placeholder"] }
@@ -373,7 +376,9 @@
             "properties": {
               "default": {
                 "type": "array",
-                "items": { "type": "string" }
+                "items": { "type": "string" },
+                "uniqueItems": true,
+                "description": "For multiselect fields: each entry must equal one of this field's declared options[].value strings and entries must be unique (membership is host/CLI-enforced; JSON Schema cannot cross-reference sibling option values, and uniqueItems rejects duplicate entries)."
               }
             },
             "required": ["options"],

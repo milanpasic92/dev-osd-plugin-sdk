@@ -207,7 +207,11 @@ Key points:
   has optional `summary` (`text`, `tone`, `changed`, `highlight`), up to `max_rows` `items`
   (`id`, `label`, `text`, `value`, `tone`, `changed`, `highlight`) and/or `error`. Item text is
   required (1–120 chars); stable `id` enables host auto change detection on label/text/value
-  changes. Returning `Err(...)` becomes `view.error` (plugin error state).
+  changes. Returning `Err(...)` becomes `view.error` (plugin error state). One deliberate
+  SDK/host divergence on empty item text: the SDK normalizer silently drops items whose text is
+  empty after normalization (an empty input string; whitespace/control chars normalize to spaces),
+  whereas the host rejects a raw output containing an item with empty text as invalid output for
+  that refresh — SDK-produced plugins therefore never emit that invalid item.
 - Non-secret settings are read with `ctx.string(key)`, `ctx.bool(key)`, `ctx.number(key)`,
   `ctx.string_list(key)`.
 
