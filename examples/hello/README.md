@@ -4,9 +4,16 @@ Example WASM v2 plugin (host ABI 2.0.0) showing:
 
 - an HTTP call through the host `http_request` function (`GET https://api.github.com/...`),
 - a `secret` setting `api_token` (read with `ctx.secret_get`, never present in input JSON),
-- `string` (`username`) and `select` (`view`: profile / repos) settings,
-- declarative v2 output: `PluginOutput` with `nextRefreshSeconds`, `View` summary, stable-id
-  `Item`s with `label`/`text`/`value`, tones and a highlight marker.
+- `string` (`username`) and `select` (`view`: profile / repos) manifest settings (bootstrap /
+  fallback form),
+- dynamic settings schema via `PluginOutput::with_settings_schema` (`SettingField` /
+  `SettingType`): the runtime `settingsSchema` replaces the manifest `settings` UI and includes a
+  dynamic `account_details` bool field (not declared in manifest `settings`, read with
+  `ctx.bool("account_details")`),
+- multi-section v2 output via `PluginOutput::from_sections` (`Section` with `id`, `maxRows`,
+  `summary`, stable-id `Item`s with `label`/`text`/`value`, tones/highlights): profile mode emits
+  a `Profile` section and an optional `Account` section; repos mode emits a `Repositories`
+  section; all with `nextRefreshSeconds`.
 
 ## Build
 

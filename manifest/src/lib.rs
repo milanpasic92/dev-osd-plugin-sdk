@@ -64,7 +64,7 @@ impl SettingOption {
 }
 
 /// A settings field definition in the manifest.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SettingField {
     /// Stable setting key (unique in the manifest).
     pub key: String,
@@ -74,6 +74,7 @@ pub struct SettingField {
     #[serde(rename = "type")]
     pub ty: SettingType,
     /// Whether the host requires a value before invoking the plugin.
+    #[serde(default)]
     pub required: bool,
     /// Default value (must match the field type; forbidden for `secret`).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -116,9 +117,17 @@ impl SettingField {
         self
     }
 
-    /// Sets select/multiselect options.
+    /// Sets select/multiselect options, replacing any existing list.
     pub fn with_options(mut self, options: Vec<SettingOption>) -> Self {
         self.options = Some(options);
+        self
+    }
+
+    /// Appends one option (for `select`/`multiselect` fields).
+    pub fn with_option(mut self, value: impl Into<String>, label: impl Into<String>) -> Self {
+        self.options
+            .get_or_insert_with(Vec::new)
+            .push(SettingOption::new(value, label));
         self
     }
 

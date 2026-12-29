@@ -202,18 +202,39 @@ Key points:
 - **`http` allowlist**: `http = ["api.example.com"]` lists exact lowercase hostnames. Requests to
   any other host (or non-HTTPS/port 443 with userinfo) fail with `not_allowed`. There is no
   network allowlist for `runtime: "web"` (web manifests reject `capabilities.http`).
-- **v2 output**: return `Result<View>` (host default refresh interval 60 s) or
-  `Result<PluginOutput>` with `.with_next_refresh_seconds(seconds)` (host clamps 5–3600). `View`
-  has optional `summary` (`text`, `tone`, `changed`, `highlight`), up to `max_rows` `items`
-  (`id`, `label`, `text`, `value`, `tone`, `changed`, `highlight`) and/or `error`. Item text is
-  required (1–120 chars); stable `id` enables host auto change detection on label/text/value
-  changes. Returning `Err(...)` becomes `view.error` (plugin error state). One deliberate
-  SDK/host divergence on empty item text: the SDK normalizer silently drops items whose text is
-  empty after normalization (an empty input string; whitespace/control chars normalize to spaces),
-  whereas the host rejects a raw output containing an item with empty text as invalid output for
-  that refresh — SDK-produced plugins therefore never emit that invalid item.
+- **v2 output**: return `Result<View>` (host default refresh interval 60 s), `Result<Vec<Section>>`
+  (multi-section output) or `Result<PluginOutput>` with `.with_next_refresh_seconds(seconds)`
+  (host clamps 5–3600). `View` has optional `summary` (`text`, `tone`, `changed`, `highlight`),
+  up to `max_rows` `items` (`id`, `label`, `text`, `value`, `tone`, `changed`, `highlight`)
+  and/or `error`. Item text is required (1–120 chars); stable `id` enables host auto change
+  detection on label/text/value changes. Returning `Err(...)` becomes `view.error` (plugin error
+  state). One deliberate SDK/host divergence on empty item text: the SDK normalizer silently drops
+  items whose text is empty after normalization (an empty input string; whitespace/control chars
+  normalize to spaces), whereas the host rejects a raw output containing an item with empty text
+  as invalid output for that refresh — SDK-produced plugins therefore never emit that invalid
+  item.
+- **Multi-section output (`sections`)**: `PluginOutput::from_sections([...])` or
+  `PluginOutput::new(view).with_sections([...])` emits 1–16 `Section`s (`Section::new(title)` +
+  `.with_id()`, `.with_max_rows()`, `.with_summary()`, `.with_item()`, `.with_items()`,
+  `.with_error()`). Exactly one of `view` or `sections` must be set (the builders enforce it;
+  both/neither/empty/>16/empty title after normalization is invalid output and the SDK emits a
+  `view.error` fallback so the host shows the error state). Each section has its own optional
+  summary/items/error and `maxRows` (default manifest `section.maxRows`, clamped to 1–64), the
+  same item limits as `view`, and its own change-tracking namespace (`section.id` when valid,
+  otherwise title). The 64 KiB output cap is shared across all sections.
+- **Dynamic settings (`settingsSchema`)**: `.with_settings_schema([...])` with
+  `SettingField`/`SettingType`/`SettingOption` (alias `SelectOption`) and the same field rules as
+  manifest `settings` (0–64 fields, unique keys, valid options/defaults, no secret default). When
+  present in a successful refresh it replaces manifest `settings` in the Plugins settings UI;
+  absent falls back to manifest `settings`; `[]` is valid (no fields). Manifest `settings` remain
+  the bootstrap/fallback and the only schema used for host pre-invoke required validation; values
+  are still stored under `plugins.<id>.settings` (secrets in Credential Manager). Dynamic secret
+  field keys must be declared in manifest `capabilities.secrets` in advance (for WASM use
+  `secrets = [...]` for keys not already manifest secret settings). Invalid schemas are rejected
+  by the host/SDK as invalid output (error state).
 - Non-secret settings are read with `ctx.string(key)`, `ctx.bool(key)`, `ctx.number(key)`,
-  `ctx.string_list(key)`.
+  `ctx.string_list(key)`. The `examples/hello` plugin demonstrates multi-section output and a
+  dynamic `settingsSchema`.
 
 ## 5. Build and validate (WASM)
 
