@@ -11,9 +11,10 @@ Example WASM v2 plugin (host ABI 2.0.0) showing:
   dynamic `account_details` bool field (not declared in manifest `settings`, read with
   `ctx.bool("account_details")`),
 - multi-section v2 output via `PluginOutput::from_sections` (`Section` with `id`, `maxRows`,
-  `summary`, stable-id `Item`s with `label`/`text`/`value`, tones/highlights): profile mode emits
-  a `Profile` section and an optional `Account` section; repos mode emits a `Repositories`
-  section; all with `nextRefreshSeconds`.
+  `collapsed`, `summary`, stable-id `Item`s with `label`/`text`/`value`, tones/highlights):
+  profile mode emits a `Profile` section and an optional `Account` section (started collapsed via
+  `Section::with_collapsed(true)`); repos mode emits a `Repositories` section; all with
+  `nextRefreshSeconds`.
 
 ## Build
 

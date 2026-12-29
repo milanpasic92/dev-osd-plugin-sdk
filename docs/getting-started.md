@@ -110,7 +110,8 @@ Copy the static template (or the fuller working example) into a new folder and e
 # example:  examples/web-panel/ (bridge storage/info/secret/log/openExternal + settings page)
 ```
 
-`templates/web/` and `examples/web-panel/` are plain static packages:
+`templates/web/` and `examples/web-panel/` are plain static packages (WASM plugins may also declare
+the same optional `settingsEntry` with a `web/` settings assets directory; see §4):
 
 ```text
 my-web-plugin/
@@ -193,8 +194,9 @@ fn fetch(ctx: &Context) -> Result<PluginOutput> {
 Key points:
 
 - **Manifest v2 is generated from Rust** (`runtime: "wasm"`, `entry: "plugin.wasm"`,
-  `apiVersion: "^2.0.0"`, `capabilities`, `settings`, `section: { title, maxRows }`) and embedded
-  in the WASM module; do not hand-write `devosd-plugin.json` for WASM plugins.
+  `apiVersion: "^2.0.0"`, `capabilities`, `settings`, `section: { title, maxRows }`, and optional
+  `settingsEntry` from `settings_entry = "web/settings.html"`) and embedded in the WASM module; do
+  not hand-write `devosd-plugin.json` for WASM plugins.
 - **Settings** types: `string`, `secret`, `bool`, `number`, `select`, `multiselect`, `list`.
   Secret fields never have a `default` (compile error), are never passed in the fetch input JSON,
   and are read with `ctx.secret_get("key")`; every secret setting key is automatically added to
@@ -215,13 +217,16 @@ Key points:
   item.
 - **Multi-section output (`sections`)**: `PluginOutput::from_sections([...])` or
   `PluginOutput::new(view).with_sections([...])` emits 1–16 `Section`s (`Section::new(title)` +
-  `.with_id()`, `.with_max_rows()`, `.with_summary()`, `.with_item()`, `.with_items()`,
-  `.with_error()`). Exactly one of `view` or `sections` must be set (the builders enforce it;
-  both/neither/empty/>16/empty title after normalization is invalid output and the SDK emits a
-  `view.error` fallback so the host shows the error state). Each section has its own optional
-  summary/items/error and `maxRows` (default manifest `section.maxRows`, clamped to 1–64), the
-  same item limits as `view`, and its own change-tracking namespace (`section.id` when valid,
-  otherwise title). The 64 KiB output cap is shared across all sections.
+  `.with_id()`, `.with_max_rows()`, `.with_collapsed(bool)`, `.with_summary()`, `.with_item()`,
+  `.with_items()`, `.with_error()`). Exactly one of `view` or `sections` must be set (the builders
+  enforce it; both/neither/empty/>16/empty title after normalization is invalid output and the SDK
+  emits a `view.error` fallback so the host shows the error state). Each section has its own
+  optional summary/items/error, `collapsed` (default `false`; sets the initial collapsed state of
+  the clickable section header arrow `▾`/`▸`, non-boolean → `false`, the host remembers user
+  toggles per section in the session and still shows errors), and `maxRows` (default manifest
+  `section.maxRows`, clamped to 1–64), the same item limits as `view`, and its own change-tracking
+  namespace (`section.id` when valid, otherwise title). The 64 KiB output cap is shared across all
+  sections.
 - **Dynamic settings (`settingsSchema`)**: `.with_settings_schema([...])` with
   `SettingField`/`SettingType`/`SettingOption` (alias `SelectOption`) and the same field rules as
   manifest `settings` (0–64 fields, unique keys, valid options/defaults, no secret default). When
@@ -232,9 +237,21 @@ Key points:
   field keys must be declared in manifest `capabilities.secrets` in advance (for WASM use
   `secrets = [...]` for keys not already manifest secret settings). Invalid schemas are rejected
   by the host/SDK as invalid output (error state).
+- **Custom settings page (`settings_entry` / `settingsEntry`)**: WASM plugins may declare
+  `settings_entry = "web/settings.html"` in `#[devosd::plugin(...)]` (optional; same
+  `web/...html` path rules as web plugins; `entry` stays `plugin.wasm`). The Plugins tab then
+  shows **Open settings** and hides the host flat settings form; the separate host-owned WebView2
+  settings window serves the plugin's `web/` directory on `https://plugin.devosd.example/` and
+  exposes the `window.devosd` bridge (`plugin.info`, `storage.*`, `secret.*`, `log`,
+  `open_external`, plus host-side `settings.get`, `settings.set`, `http.request` enforced against
+  manifest `capabilities.http`). Those bridge ops are host/WebView2 features — the Rust SDK only
+  generates the manifest field and the `Section` types; there is no SDK Rust API for them. When
+  `settingsEntry` is present, the WASM input `settings` object contains the stored non-secret
+  settings from `plugins.<id>.settings` (missing → `{}`, 64 KiB input cap); without it the strict
+  manifest-input behavior is unchanged.
 - Non-secret settings are read with `ctx.string(key)`, `ctx.bool(key)`, `ctx.number(key)`,
-  `ctx.string_list(key)`. The `examples/hello` plugin demonstrates multi-section output and a
-  dynamic `settingsSchema`.
+  `ctx.string_list(key)`. The `examples/hello` plugin demonstrates multi-section output
+  (`Section::with_collapsed`), a dynamic `settingsSchema` and the host settings flow.
 
 ## 5. Build and validate (WASM)
 
@@ -262,8 +279,9 @@ The CLI exits non-zero with clear messages on invalid manifests: unknown fields 
 `refreshSeconds`), invalid/incompatible `apiVersion` (v1 rejected with `ABI v1 removed`),
 duplicate setting keys/option values, secret fields with a `default`, secret keys not declared in
 `capabilities.secrets`, select/multiselect defaults not in `options`, placeholder on a non-string/
-secret field, runtime-specific `entry`/`capabilities`/`section`/`settingsEntry` mistakes, invalid
-`id` and other schema violations.
+secret field, runtime-specific `entry`/`capabilities`/`section` mistakes, invalid `settingsEntry`
+paths (for both `wasm` and `web`, e.g. not `web/...html`, traversal/hidden segments, reserved
+Windows names), invalid `id` and other schema violations.
 
 ## 6. Publish to GitHub
 
@@ -276,6 +294,8 @@ WASM:
 <repo>/
   devosd-plugin.json
   plugin.wasm
+  web/                  # optional; only if manifest declares settingsEntry
+    settings.html       # settings page + static assets (settings assets only)
   Cargo.toml
   src/lib.rs
   ...
@@ -339,16 +359,20 @@ Per the canonical
 4. Confirm install. Installed layout:
 
    ```text
-   WASM: %APPDATA%\DevOsd\plugins\<id>\devosd-plugin.json + plugin.wasm
+   WASM: %APPDATA%\DevOsd\plugins\<id>\devosd-plugin.json + plugin.wasm (+ optional web\ settings assets)
    Web:  %APPDATA%\DevOsd\plugins\<id>\devosd-plugin.json + web\...
    ```
 
 5. Configure non-secret settings in the plugin's generated settings form (stored in
    `%APPDATA%\DevOsd\config.json` under `plugins.<id>.settings`) and secrets in Windows Credential
-   Manager (`DevOsd:plugin:<id>:<key>`). For web plugins with `settingsEntry`, use **Open settings**
-   in the Plugins tab to open the separate host-owned settings window (the main panel is not
-   navigated away); the host does not provide a built-in provider-specific API-key wizard, so the
-   plugin's own settings page should guide key setup.
+   Manager (`DevOsd:plugin:<id>:<key>`). For plugins with `settingsEntry` — web plugins **or** wasm
+   plugins that declare it — use **Open settings** in the Plugins tab to open the separate
+   host-owned settings window (the main panel/OSD is not navigated away and the host hides its flat
+   settings form for that plugin). The settings page can read/write stored settings and call
+   allowlisted Notion-style APIs through the host bridge ops `settings.get`, `settings.set` and
+   `http.request` (host/WebView2-side; the Rust SDK does not implement them); the host does not
+   provide a built-in provider-specific API-key wizard, so the plugin's own settings page should
+   guide key setup.
 
 Updates are manual: rebuild/commit/tag the plugin repo, then use **Update** in DevOsd (or reinstall
 from the URL). DevOsd preserves settings and secrets for the same `id`. There are no automatic

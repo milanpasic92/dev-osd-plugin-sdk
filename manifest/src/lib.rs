@@ -297,6 +297,98 @@ impl SettingField {
     }
 }
 
+/// Maximum length of a manifest `settingsEntry` relative path in UTF-8 bytes.
+pub const MAX_SETTINGS_ENTRY_BYTES: usize = 240;
+
+/// Validates a manifest `settingsEntry` path against the shared Manifest v2 rules (both runtimes).
+///
+/// `entry` is the manifest entry file (`"plugin.wasm"` for wasm, `"web/index.html"` for web).
+/// Rules mirror the host validator and `schema/plugin.schema.json`: relative path under `web/`,
+/// ending in `.html`, at most 240 UTF-8 bytes, ASCII path characters, no traversal/empty/hidden
+/// or Windows-reserved segments, no trailing dot/space, no backslash, NUL or colon, and differing
+/// from `entry`.
+pub fn validate_settings_entry(text: &str, entry: &str) -> Result<(), String> {
+    if text.is_empty() {
+        return Err(String::from("manifest 'settingsEntry' must not be empty"));
+    }
+    if text.len() > MAX_SETTINGS_ENTRY_BYTES {
+        return Err(format!(
+            "manifest 'settingsEntry' path exceeds {MAX_SETTINGS_ENTRY_BYTES} bytes (got {} bytes)",
+            text.len()
+        ));
+    }
+    if text.contains('\0') {
+        return Err(String::from("manifest 'settingsEntry' must not contain NUL"));
+    }
+    if text.contains('\\') {
+        return Err(String::from(
+            "manifest 'settingsEntry' must use '/' separators (no backslashes)",
+        ));
+    }
+    if !text.starts_with("web/") {
+        return Err(format!(
+            "manifest 'settingsEntry' must be a path under \"web/\" (got {text:?})"
+        ));
+    }
+    if !text.ends_with(".html") {
+        return Err(format!(
+            "manifest 'settingsEntry' must end in .html (got {text:?})"
+        ));
+    }
+    if text == entry {
+        return Err(String::from(
+            "manifest 'settingsEntry' must differ from 'entry'",
+        ));
+    }
+    for segment in text.split('/') {
+        if segment.is_empty() || segment == "." || segment == ".." {
+            return Err(format!(
+                "manifest 'settingsEntry' {text:?} contains a traversal or empty path segment"
+            ));
+        }
+        if segment.starts_with('.') {
+            return Err(format!(
+                "manifest 'settingsEntry' {text:?} contains a hidden path segment"
+            ));
+        }
+        if segment.ends_with('.') || segment.ends_with(' ') {
+            return Err(format!(
+                "manifest 'settingsEntry' {text:?} contains a segment with a trailing dot or space"
+            ));
+        }
+        if segment.contains(':') {
+            return Err(format!(
+                "manifest 'settingsEntry' {text:?} must not contain a drive or colon"
+            ));
+        }
+        if segment.chars().any(|ch| {
+            !ch.is_ascii()
+                || ch.is_control()
+                || matches!(ch, '<' | '>' | '"' | '|' | '?' | '*')
+        }) {
+            return Err(format!(
+                "manifest 'settingsEntry' {text:?} contains invalid path characters"
+            ));
+        }
+        if is_reserved_windows_name(segment) {
+            return Err(format!(
+                "manifest 'settingsEntry' {text:?} uses a reserved Windows device name"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn is_reserved_windows_name(component: &str) -> bool {
+    let stem = component.split('.').next().unwrap_or(component);
+    let upper = stem.to_ascii_uppercase();
+    matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (upper.len() == 4
+            && (upper.starts_with("COM") || upper.starts_with("LPT"))
+            && upper.as_bytes()[3].is_ascii_digit()
+            && upper.as_bytes()[3] != b'0')
+}
+
 fn is_setting_key(value: &str) -> bool {
     let mut chars = value.chars();
     match chars.next() {
@@ -424,6 +516,55 @@ mod tests {
             field.validate().unwrap_err(),
             "setting 'fields': default 'missing' is not one of the multiselect options"
         );
+    }
+
+    #[test]
+    fn validates_settings_entry_paths_for_both_runtimes() {
+        validate_settings_entry("web/settings.html", "web/index.html").unwrap();
+        validate_settings_entry("web/settings.html", "plugin.wasm").unwrap();
+        validate_settings_entry("web/pages/settings.html", "web/index.html").unwrap();
+        validate_settings_entry("web/a.b-c_d.html", "plugin.wasm").unwrap();
+        validate_settings_entry("web/index.html", "plugin.wasm").unwrap();
+        assert!(
+            validate_settings_entry("web/index.html", "web/index.html")
+                .unwrap_err()
+                .contains("must differ from 'entry'")
+        );
+
+        for (path, needle) in [
+            ("", "must not be empty"),
+            ("web/settings.htm", "must end in .html"),
+            ("settings.html", "path under \"web/\""),
+            ("web/../settings.html", "traversal"),
+            ("web//settings.html", "traversal or empty"),
+            ("web/.hidden.html", "hidden path segment"),
+            ("web/sub/.hidden/settings.html", "hidden path segment"),
+            ("web/settings /page.html", "trailing dot or space"),
+            ("web/settings./page.html", "trailing dot or space"),
+            ("web/settings.html.", "must end in .html"),
+            ("web/CON.html", "reserved Windows device name"),
+            ("web/com1/settings.html", "reserved Windows device name"),
+            ("web/a:b.html", "must not contain a drive or colon"),
+            ("web\\settings.html", "no backslashes"),
+            ("web/set<t>.html", "invalid path characters"),
+            ("web/settingsé.html", "invalid path characters"),
+        ] {
+            let err = validate_settings_entry(path, "plugin.wasm").unwrap_err();
+            assert!(
+                err.contains(needle),
+                "path {path:?}: error {err:?} missing {needle:?}"
+            );
+        }
+
+        let long = format!("web/{}.html", "a".repeat(232));
+        assert!(long.len() > MAX_SETTINGS_ENTRY_BYTES);
+        assert!(validate_settings_entry(&long, "plugin.wasm")
+            .unwrap_err()
+            .contains("exceeds"));
+        let nul = "web/a\0.html";
+        assert!(validate_settings_entry(nul, "plugin.wasm")
+            .unwrap_err()
+            .contains("NUL"));
     }
 
     #[test]

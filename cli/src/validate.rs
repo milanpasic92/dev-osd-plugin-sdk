@@ -6,6 +6,7 @@
 //! and select/multiselect default membership).
 
 use crate::{ABI_VERSION, SCHEMA_JSON};
+use dev_osd_plugin_sdk_manifest::validate_settings_entry;
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
@@ -178,6 +179,14 @@ fn abi_checks(value: &Value, errors: &mut Vec<String>) {
         errors.push(String::from(
             "refreshSeconds is not supported in Manifest v2; return nextRefreshSeconds from devosd_fetch instead",
         ));
+    }
+
+    if let (Some(Value::String(path)), Some(Value::String(entry))) =
+        (object.get("settingsEntry"), object.get("entry"))
+    {
+        if let Err(message) = validate_settings_entry(path, entry) {
+            errors.push(message);
+        }
     }
 
     let declared_secrets: Vec<&str> = object
@@ -374,6 +383,27 @@ mod tests {
     }
 
     #[test]
+    fn accepts_wasm_manifest_with_settings_entry() {
+        let mut m = valid_manifest();
+        m["settingsEntry"] = json!("web/settings.html");
+        validate_manifest(&m).unwrap();
+
+        m["settingsEntry"] = json!("web/nested/settings.html");
+        validate_manifest(&m).unwrap();
+
+        // For wasm, entry stays "plugin.wasm", so web/index.html differs from entry and is
+        // allowed by the schema (only the web runtime's entry is web/index.html).
+        m["settingsEntry"] = json!("web/index.html");
+        validate_manifest(&m).unwrap();
+
+        m["settingsEntry"] = json!("web/CON.html");
+        let errs = validate_manifest(&m).unwrap_err();
+        assert!(errs
+            .iter()
+            .any(|e| e.contains("reserved Windows device name")));
+    }
+
+    #[test]
     fn accepts_manifest_with_utf8_bom() {
         let text = format!("\u{feff}{}", valid_manifest());
         validate_manifest_str(&text).unwrap();
@@ -435,8 +465,16 @@ mod tests {
 
         let mut m = valid_manifest();
         m["settingsEntry"] = json!("web/settings.html");
+        validate_manifest(&m).unwrap();
+
+        let mut m = valid_manifest();
+        m["settingsEntry"] = json!("web/../settings.html");
         let errs = validate_manifest(&m).unwrap_err();
         assert!(errs.iter().any(|e| e.contains("settingsEntry")));
+
+        let mut m = valid_web_manifest();
+        m["settingsEntry"] = json!("web/pages/settings.html");
+        validate_manifest(&m).unwrap();
     }
 
     #[test]

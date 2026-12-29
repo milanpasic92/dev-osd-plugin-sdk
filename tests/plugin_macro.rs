@@ -21,6 +21,7 @@ use serde_json::Value;
     api_version = "^2.0.0",
     section(title = "Macro Test", max_rows = 5),
     http = ["api.example.com"],
+    settings_entry = "web/settings.html",
     settings = [
         secret(
             key = "api_token",
@@ -62,6 +63,7 @@ fn fetch(ctx: &Context) -> Result<PluginOutput> {
         return Ok(PluginOutput::from_sections([
             Section::new("Profile")
                 .with_id("profile")
+                .with_collapsed(true)
                 .with_summary("dynamic output", Tone::Ok)
                 .with_item(Item::new("row one").id("row-1")),
             Section::new("More")
@@ -126,6 +128,7 @@ mod tests {
         assert_eq!(manifest["runtime"], "wasm");
         assert_eq!(manifest["entry"], "plugin.wasm");
         assert!(manifest.get("refreshSeconds").is_none());
+        assert_eq!(manifest["settingsEntry"], "web/settings.html");
         assert_eq!(manifest["capabilities"]["http"], serde_json::json!(["api.example.com"]));
         assert_eq!(
             manifest["capabilities"]["secrets"],
@@ -135,7 +138,6 @@ mod tests {
             manifest["section"],
             serde_json::json!({ "title": "Macro Test", "maxRows": 5 })
         );
-        assert!(manifest.get("settingsEntry").is_none());
 
         let settings = manifest["settings"].as_array().unwrap();
         assert_eq!(settings.len(), 7);
@@ -231,9 +233,11 @@ mod tests {
         assert_eq!(sections.len(), 2);
         assert_eq!(sections[0]["id"], "profile");
         assert_eq!(sections[0]["title"], "Profile");
+        assert_eq!(sections[0]["collapsed"], true);
         assert_eq!(sections[0]["summary"]["text"], "dynamic output");
         assert_eq!(sections[0]["items"][0]["id"], "row-1");
         assert_eq!(sections[1]["maxRows"], 2);
+        assert_eq!(sections[1]["collapsed"], false);
         assert_eq!(sections[1]["items"].as_array().unwrap().len(), 2);
         let schema = value["settingsSchema"].as_array().unwrap();
         assert_eq!(schema.len(), 3);

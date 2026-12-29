@@ -75,12 +75,15 @@ The CLI lists every validation error. Common cases (Manifest v2, host ABI `2.0.0
 - `placeholder is only allowed for string/secret fields` — remove `placeholder` from bool/number/
   select/multiselect/list fields.
 - `unknown field` — check for typos; the schema rejects additional properties, including inside
-  `capabilities`, `settings[]`, `options[]`, `section` and web `settingsEntry`.
+  `capabilities`, `settings[]`, `options[]`, `section` and `settingsEntry`.
 - runtime-specific mistakes: `runtime` missing; WASM requires `entry: "plugin.wasm"`,
-  `capabilities.{http,secrets}`, `section.{title,maxRows}` and forbids `settingsEntry`; web
-  requires `entry: "web/index.html"`, `capabilities.secrets` only (`capabilities.http` rejected),
-  `section.{title,height}` (160–1200), and optional web-only `settingsEntry: "web/<...>.html"`
-  (relative under `web/`, `.html`, no traversal/hidden segments, differs from `entry`).
+  `capabilities.{http,secrets}`, `section.{title,maxRows}`, and may include optional
+  `settingsEntry: "web/<...>.html"`; web requires `entry: "web/index.html"`,
+  `capabilities.secrets` only (`capabilities.http` rejected), `section.{title,height}` (160–1200),
+  and optionally `settingsEntry: "web/<...>.html"`. For both runtimes `settingsEntry` must be
+  relative under `web/`, end in `.html`, contain no traversal/hidden/empty segments (ASCII path
+  chars, ≤ 240 bytes, no reserved Windows names or trailing dot/space), and differ from `entry`
+  (`web/index.html` for web; `plugin.wasm` for wasm).
 - `id` must match `^[a-z0-9]+(?:-[a-z0-9]+)*$` (lowercase kebab-case, 1–64 chars); `homepage`
   must start with `https://` without whitespace; `version` must be valid SemVer 2.0.0.
 - `select`/`multiselect` need non-empty `options`; other types must not have `options`.
@@ -147,7 +150,8 @@ Redirects are not followed: a 3xx status is returned as a normal response, so ha
   through `PluginOutput::with_next_refresh_seconds`.
 - Invalid or duplicate item `id` values disable auto change detection (first valid occurrence
   wins); stable ids only auto-mark changed when `label`/`text`/`value` changes since the previous
-  successful refresh. Invalid/missing tone → `neutral`, highlight → `none`, changed → `false`.
+  successful refresh. Invalid/missing tone → `neutral`, highlight → `none`, changed → `false`,
+  `Section.collapsed` non-boolean → `false`.
 - An item with empty text after normalization, or missing required `text`, is invalid output (the
   host shows an error state). `view.error` non-empty ignores `summary`/`items` for that refresh
   but `nextRefreshSeconds` is still honored.
@@ -198,11 +202,16 @@ content="strict-origin-when-cross-origin"`.
 
 **Settings page does not open / Open settings hidden**
 
-`settingsEntry` is optional and web-runtime only; it must be a valid `web/<name>.html` path that
-exists as a regular file under `web/`, differs from `entry`, and the plugin must be enabled. WASM
-plugins use the generated manifest `settings` form instead and never show Open settings. A web
-settings page is a separate host-owned window on the same plugin origin/profile/bridge; it never
-navigates the main panel.
+`settingsEntry` is optional for **both** runtimes (`web` and `wasm`); it must be a valid
+`web/<name>.html` path (nested paths allowed) that exists as a regular file under `web/`, differs
+from `entry` (`web/index.html` for web; `plugin.wasm` for wasm), and the plugin must be enabled. Web plugins without it use the
+host's panel + generated settings form; WASM plugins without it use the generated manifest
+`settings` form and never show Open settings. With `settingsEntry`, the Plugins tab shows **Open
+settings** and hides the host flat settings form; a settings page is a separate host-owned window
+on the same plugin origin/profile/bridge (it never navigates the main panel/OSD). Settings pages
+can call `settings.get`, `settings.set` and `http.request` through the host bridge (host-side
+features; the Rust SDK does not implement them); `http.request` requires the host to be in
+`capabilities.http` (WASM runtime).
 
 **`localStorage` is empty after reinstall / profile data shared?**
 

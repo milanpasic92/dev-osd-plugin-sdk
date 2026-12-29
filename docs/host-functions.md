@@ -131,11 +131,14 @@ with `LogLevel::{Debug, Info, Warn, Error}`.
 ## Web bridge (`window.devosd`)
 
 Before page scripts run, the host injects a `window.devosd` shim on the plugin origin
-`https://plugin.devosd.example` (both the main OSD panel and a separate `settingsEntry` settings
-window). There are no WebView2 host objects; methods send JSON requests over
-`window.chrome.webview.postMessage` (protocol `v: 1`, request/response ≤ 1 MiB, 10 s client
-timeout, origin-checked by the host) and return promises. Error rejections carry `.code` (one of
-the bridge error codes) and `.message`.
+`https://plugin.devosd.example` (the main OSD panel, and a separate `settingsEntry` settings
+window for `web` plugins or `wasm` plugins that declare `settingsEntry`). There are no WebView2
+host objects; methods send JSON requests over `window.chrome.webview.postMessage` (protocol
+`v: 1`, request/response ≤ 1 MiB, 10 s client timeout, origin-checked by the host) and return
+promises. Error rejections carry `.code` (one of the bridge error codes) and `.message`. The
+`settings.get`, `settings.set` and `http.request` ops below are host/WebView2 bridge features for
+settings pages; the Rust SDK does not implement a bridge runtime and only generates the manifest
+`settingsEntry` field, the `Section.collapsed` output type and the WASM host-function wrappers.
 
 ```js
 window.devosd = {
@@ -163,10 +166,18 @@ window.devosd = {
 | `storage.set` | `{ "key": string, "value": any }` | `{ "stored": true }`; key 1–128 chars `[A-Za-z0-9._-]`, serialized value ≤ 64 KiB, total store ≤ 1 MiB; persisted atomically to `%APPDATA%\DevOsd\plugin-data\<id>\storage.json`. |
 | `storage.remove` | `{ "key": string }` | `{ "removed": boolean }` (idempotent). |
 | `secret.get` | `{ "name": string }` | `{ "value": string or null }`; name must be declared in `capabilities.secrets` (`denied` otherwise); Credential Manager target `DevOsd:plugin:<id>:<name>`. |
-| `secret.set` | `{ "name": string, "value": string }` | `{ "stored": true }`; declared name; value 1–2560 UTF-8 bytes; never logged/displayed by host. |
-| `secret.delete` | `{ "name": string }` | `{ "deleted": true }`; declared name; deleting missing succeeds. |
+| `secret.set` | `{ "name": string, "value": string }` | `{ "stored": true }`; declared name; value 1–2560 UTF-8 bytes; never logged/displayed by host. On a settings page, triggers an immediate WASM worker refresh/recheck so required secrets take effect. |
+| `secret.delete` | `{ "name": string }` | `{ "deleted": true }`; declared name; deleting missing succeeds. On a settings page, triggers an immediate WASM worker refresh/recheck. |
 | `log` | `{ "level"?: "debug"|"info"|"warn"|"error", "message": string }` | `{ "logged": true }`; level defaults to `info`; message truncated at 512 UTF-8 bytes; bounded per-plugin ring buffer. |
 | `open_external` | `{ "url": string }` | `{ "opened": true }`; optional op: only `https://` URLs ≤ 2048 chars with no whitespace/control chars open in the system browser; missing impl → `unsupported_op`; failure → `open_external_failed`. |
+| `settings.get` | `{}` | Settings pages only: `{ "settings": { ...non-secret stored settings... } }` from `config.json` `plugins.<id>.settings` (no secrets). |
+| `settings.set` | `{ "settings": { "key": value, ... } }` | Settings pages only: validates the object (keys `^[a-z0-9][a-z0-9_-]*$` 1–64 unique, JSON-compatible values, total JSON ≤ 16 KiB; supplied keys are set/replaced, omitted keys preserved, `null` removes the key), atomically persists `config.json` via the existing config save path (never touches secrets or other plugins), updates in-memory/runtime settings and triggers an immediate WASM worker refresh/reload with the new settings; returns `{ "ok": true }` or `{ "error": "..." }`. Errors leave state unchanged. |
+| `http.request` | `{ "method": string, "url": string, "headers"?: object, "body"?: string }` | Settings pages only: same semantics/allowlist/limits as WASM `http_request` enforced against manifest `capabilities.http` (`https://` on port 443, allowlisted host only, `GET`/`POST`/`PUT`/`PATCH`/`DELETE`/`HEAD`, 15 s timeout, request ≤ 1 MiB, response ≤ 2 MiB, no redirects); returns `{ "status", "headers", "body" }` or `{ "error", "message" }` with the same error codes (`not_allowed`, `invalid_request`, `timeout`, `too_large`, `network`). Lets settings pages call allowlisted APIs (for example `api.notion.com`) without CORS. |
+
+Settings-page ops are available from the separate `settingsEntry` window for both runtimes
+(including WASM plugins with `settingsEntry`); `secret.set`/`secret.delete` trigger an immediate
+WASM worker refresh/recheck and secret values are never placed in logs or config. Changing stored
+settings via `settings.set` also triggers an immediate WASM refresh/reload.
 
 Wire example:
 
@@ -208,6 +219,7 @@ when embedding requests lack a valid Referer).
 | Web direct internet | none (trusted runtime) | WebView2 page may fetch/XHR/WebSocket/load remote scripts/media/iframes over HTTPS from arbitrary hosts; install trust warning discloses direct internet access. Host-owned CSP injection must not block network; plugin owns its CSP. |
 | Secrets (both) | `capabilities.secrets` | WASM `secret_get` / web `secret.get/set/delete` only for listed names, from/to `DevOsd:plugin:<id>:<name>` in Windows Credential Manager. Every secret-typed `settings` key must appear here. |
 | Web storage | none (bridge) | Per-plugin bridge storage in `%APPDATA%\DevOsd\plugin-data\<id>\storage.json`; quotas 64 KiB/value and 1 MiB total. |
+| Custom settings page (both) | `settingsEntry` + bridge `settings.get`/`settings.set`/`http.request` | Optional separate host-owned settings window (web or wasm); `settings.set` persists non-secret `plugins.<id>.settings` atomically (≤ 16 KiB) and triggers refresh; `http.request` uses the manifest `capabilities.http` allowlist/limits. Host/WebView2 side only, not an SDK Rust API. |
 
 Anything not listed in the manifest is denied. WASM has no filesystem, network socket, process,
 environment, clock or WASI access beyond these functions; web pages are locked down in WebView2

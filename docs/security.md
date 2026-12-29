@@ -57,7 +57,9 @@ This page summarizes what plugins can/cannot do and what authors must respect.
   `%APPDATA%\DevOsd\plugin-data\<id>\storage.json`.
 - **Stable virtual origin:** only `<plugin>/web` is mapped to `https://plugin.devosd.example/`
   (WebView2 virtual host mapping, `DENY_CORS`); never `file://` or string navigation for plugin
-  content. The manifest and other files outside `web/` are never served.
+  content. The manifest and other files outside `web/` are never served. WASM plugins with a
+  custom `settingsEntry` map the same optional `<plugin>/web` directory and open the same settings
+  window.
 - **WebView2 lockdown:** DevTools disabled in release (debug-only opt-in via
   `DEVOSD_WEB_PLUGIN_DEVTOOLS=1`), default context menus/script dialogs/status bar/zoom/host
   objects disabled, WebMessages enabled (bridge transport), built-in error page enabled, scripts
@@ -71,8 +73,9 @@ This page summarizes what plugins can/cannot do and what authors must respect.
   origin `https://plugin.devosd.example`, protocol `v: 1`, integer id, object args, 1 MiB request/
   response caps, strict op/arg validation; per-plugin storage quotas (64 KiB value / 1 MiB total);
   `secret.*` operations only for names declared in `capabilities.secrets`; undeclared → `denied`;
-  a plugin can never address another plugin's storage or secrets. The same lockdown and bridge
-  apply in the separate settings window (`settingsEntry`).
+  a plugin can never address another plugin's storage or secrets. The same lockdown, bridge ops
+  (including host-side `settings.get`/`settings.set`/`http.request`) and origin checks apply in
+  the separate settings window (`settingsEntry`) for both web and wasm plugins.
 - **CSP is plugin-owned.** The host never injects a CSP that blocks network/media (`connect-src
   'none'` and blocking `frame-src`/`media-src` are wrong for web plugins). Declare your own policy
   in the HTML `<meta>` tag and extend `connect-src`/`frame-src`/`img-src`/`media-src`/`script-src`
@@ -138,8 +141,9 @@ This page summarizes what plugins can/cannot do and what authors must respect.
   top-level directory or flat plugin root, no absolute paths, drive letters, backslashes, `..`
   components, hidden files under `web/`, symlinks; compressed archive ≤ 20 MiB, extracted plugin
   directory ≤ 50 MiB, ≤ 512 files, path ≤ 240 bytes), WASM magic/version/code size/imports/exports
-  or web package rules (`web/index.html`, optional `settingsEntry`, web package ≤ 20 MiB, each web
-  file ≤ 8 MiB, no traversal/symlinks/hidden paths under `web/`).
+  (plus optional `web/` settings assets when `settingsEntry` is declared) or web package rules
+  (`web/index.html`, optional `settingsEntry`, web package ≤ 20 MiB, each web file ≤ 8 MiB, no
+  traversal/symlinks/hidden paths under `web/`).
 - **No automatic updates, no remote plugin catalog and no signature verification.** Updates are
   explicit manual re-installs from a URL (`Update`); settings, secrets and bridge storage for an
   existing plugin id are preserved; uninstall removes folder, registry entry, config settings,
@@ -168,8 +172,8 @@ This page summarizes what plugins can/cannot do and what authors must respect.
 6. WASM: use `https://` URLs on port 443 without userinfo/port, no redirects assumptions; use stable
    item ids for change detection and `nextRefreshSeconds` for adaptive polling (5–3600).
 7. Web: keep top-level navigation on the plugin origin; use `openExternal` for links; avoid
-   remote scripts you do not need; make a separate `settingsEntry` page for API-key setup (guide
-   the user through key creation/restriction/testing and show only configured/not configured);
-   handle embedded-media Referer/error 153 per contract §3.9.
+   remote scripts you do not need; make a separate `settingsEntry` page for API-key setup (also
+   supported for WASM plugins; guide the user through key creation/restriction/testing and show
+   only configured/not configured); handle embedded-media Referer/error 153 per contract §3.9.
 8. Publish from a reproducible build (WASM: pin SDK `rev`/`tag`, commit `Cargo.lock`; web: static
    files only) and tag plugin releases so users can pin `/tree/<tag>` URLs.
