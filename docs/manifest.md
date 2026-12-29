@@ -34,8 +34,8 @@ are rejected.
 | `entry` | string | yes | `"plugin.wasm"` for `wasm`; `"web/index.html"` for `web`. Any other value is rejected. |
 | `settingsEntry` | string | no | **Web runtime only** (forbidden for `wasm`): relative path under `web/` ending in `.html` (e.g. `"web/settings.html"`), no traversal/hidden segments, must be a regular file different from `entry`; enables **Open settings** and a separate host-owned WebView2 settings window. |
 | `capabilities` | object | yes | Runtime-specific: `wasm` = `{ "http": [hostnames], "secrets": [names] }` (both arrays required, may be empty); `web` = `{ "secrets": [names] }` only (`http` rejected). |
-| `settings` | array | no | Ordered setting field definitions (default `[]`); keys must be unique. |
-| `section` | object | yes | Runtime-specific: `wasm` = `{ "title": string, "maxRows": integer 1–64 }`; `web` = `{ "title": string, "height": integer 160–1200 }`. |
+| `settings` | array | no | Ordered setting field definitions (default `[]`); keys must be unique. Bootstrap/fallback settings UI schema — a WASM plugin's dynamic runtime `settingsSchema` output replaces it as the effective settings form (see below). |
+| `section` | object | yes | Runtime-specific: `wasm` = `{ "title": string, "maxRows": integer 1–64 }`; `web` = `{ "title": string, "height": integer 160–1200 }`. For WASM, `section` also supplies the default `maxRows` fallback for `view` and for `sections[]` entries without an effective `maxRows`. |
 
 Manifest `refreshSeconds` was removed in plugin model v2 (the WASM output returns
 `nextRefreshSeconds`; host default 60 s, clamped 5–3600 s). It is rejected as an unknown field
@@ -108,6 +108,30 @@ invoke the plugin and shows a configuration error in its section (WASM) or panel
 bridge storage (`%APPDATA%\DevOsd\plugin-data\<id>\storage.json`) is separate from the settings
 form.
 
+### Manifest `settings` vs dynamic `settingsSchema` (WASM)
+
+For WASM plugins the manifest `settings` array is the **bootstrap/fallback** settings schema:
+
+- Host pre-invoke validation (before calling `devosd_fetch`) uses manifest `settings` +
+  `capabilities.secrets` only, so a required manifest setting (for example a secret API token)
+  blocks refresh until configured.
+- A successful refresh may return a `settingsSchema` array in the output JSON with the identical
+  field shape/rules as manifest `settings` (see [`abi.md`](abi.md)). When present it becomes the
+  **effective settings form schema** and replaces the manifest `settings` array in the Plugins
+  settings UI. When absent/null it falls back to manifest `settings`; an explicit `[]` means no
+  fields; if a later successful refresh omits it, the form falls back to manifest `settings`.
+- Dynamic fields do not block invoking the plugin (the plugin handles missing dynamic values and
+  reports via view/section error). Values are still stored flat under `plugins.<id>.settings`
+  keyed by field `key`; secrets still use Credential Manager `DevOsd:plugin:<id>:<key>`.
+- **Secret fields in dynamic schemas must still be declared in manifest
+  `capabilities.secrets` in advance.** For WASM, use `secrets = [...]` on `#[devosd::plugin]` for a
+  dynamic secret key that is not already a manifest secret setting (the macro auto-adds manifest
+  secret setting keys to `capabilities.secrets`). An invalid dynamic schema or a dynamic secret
+  field key not declared in `capabilities.secrets` is invalid output → plugin error state for that
+  refresh.
+- Manifest schema (`schema/plugin.schema.json`) is unchanged: these are additive runtime output
+  fields, not new manifest fields.
+
 ## Section
 
 WASM (`runtime: "wasm"`):
@@ -117,7 +141,9 @@ WASM (`runtime: "wasm"`):
 ```
 
 - `title`: rendered by the host as `--- <title> ---` (1–64 chars).
-- `maxRows`: maximum `view.items` returned/rendered (1–64; hard cap 64).
+- `maxRows`: default and fallback row cap `1–64` for `view.items` and for `sections[]` entries
+  that do not return an effective `maxRows`. A plugin may return `view` (single section) or
+  `sections` (1–16 sections, each with optional `title`/`maxRows` override; see [`abi.md`](abi.md)).
 
 Web (`runtime: "web"`):
 

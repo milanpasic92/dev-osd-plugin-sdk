@@ -10,7 +10,8 @@
 //! The [`plugin`] attribute macro turns a plain Rust fetch function into a complete plugin: it
 //! exports the ABI v2 symbols, embeds the Manifest v2 JSON (generated from the same Rust
 //! attributes) into the module, builds a [`Context`] from the input JSON, runs the fetch function
-//! and serializes/validates the v2 output JSON (`{ nextRefreshSeconds?, view }`).
+//! and serializes/validates the v2 output JSON (`{ nextRefreshSeconds?, view | sections,
+//! settingsSchema? }`).
 //!
 //! ```
 //! extern crate dev_osd_plugin_sdk as devosd;
@@ -60,9 +61,9 @@ pub use host::{
     http_request, log, secret_get, HttpRequest, HttpResponse, LogLevel,
 };
 pub use output::{
-    is_valid_item_id, Highlight, Item, PluginOutput, Summary, Tone, View,
+    is_valid_item_id, Highlight, Item, PluginOutput, Section, Summary, Tone, View,
 };
-pub use settings::{SettingField, SettingOption, SettingType};
+pub use settings::{SelectOption, SettingField, SettingOption, SettingType};
 
 /// The `#[devosd::plugin]` attribute macro. See the crate-level docs and `docs/getting-started.md`.
 pub use dev_osd_plugin_sdk_macros::plugin;
@@ -70,8 +71,14 @@ pub use dev_osd_plugin_sdk_macros::plugin;
 /// Plugin ABI version implemented by this SDK (host plugin ABI `2.0.0`).
 pub const ABI_VERSION: &str = "2.0.0";
 
-/// Hard cap on `view.items` returned by a plugin (contract §4.3).
+/// Hard cap on `view.items` and `sections[].items` returned by a plugin (contract §4.3).
 pub const MAX_ITEMS: usize = 64;
+/// Maximum number of sections in a multi-section output (ABI 2.x additive).
+pub const MAX_SECTIONS: usize = 16;
+/// Maximum length of a section title in Unicode scalar values (ABI 2.x additive).
+pub const MAX_SECTION_TITLE_CHARS: usize = 64;
+/// Maximum number of fields in a dynamic `settingsSchema` (ABI 2.x additive).
+pub const MAX_SETTINGS_FIELDS: usize = 64;
 /// Maximum length of a summary or item text in Unicode scalar values.
 pub const MAX_TEXT_CHARS: usize = 120;
 /// Maximum length of an item label in Unicode scalar values.

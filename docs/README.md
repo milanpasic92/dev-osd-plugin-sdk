@@ -3,10 +3,12 @@
 Guides for writing, building, publishing and installing DevOsd plugins (plugin model v2, host ABI
 `2.0.0`) with the Rust SDK, `cargo devosd` CLI, and static web plugin template/examples.
 
-1. [Getting started](getting-started.md) — toolchain, CLI, scaffolding, WASM `fetch`/v2 output,
-   static web plugins, building/validating and publishing to GitHub.
+1. [Getting started](getting-started.md) — toolchain, CLI, scaffolding, WASM `fetch`/v2 output
+   (`view`, `sections`, `settingsSchema`), static web plugins, building/validating and publishing
+   to GitHub.
 2. [ABI and output reference](abi.md) — WASM v2 module contract, exports, calling convention,
-   input/output JSON (`view`, `nextRefreshSeconds`), limits and versioning.
+   input/output JSON (`view`/`sections`, `settingsSchema`, `nextRefreshSeconds`), limits and
+   versioning.
 3. [Manifest reference](manifest.md) — Manifest v2 `devosd-plugin.json` fields for WASM and web,
    settings schema, `section`, `settingsEntry`, capabilities and how the manifest is generated
    from Rust.

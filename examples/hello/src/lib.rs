@@ -1,11 +1,36 @@
 //! Hello DevOsd — example plugin (plugin model v2, host ABI 2.0.0).
 //!
 //! Demonstrates an HTTP request via `http_request`, a `secret` setting (stored in Windows
-//! Credential Manager, read with `secret_get`), and `string` + `select` settings, returning a
-//! declarative v2 `view` with a summary, stable-id items, tones/highlights and an optional
-//! `nextRefreshSeconds`.
+//! Credential Manager, read with `secret_get`), `string` + `select` settings, multi-section v2
+//! output (`sections`), a dynamic `settingsSchema` and `nextRefreshSeconds`.
 
-use devosd::{Context, Highlight, HttpRequest, Item, LogLevel, PluginOutput, Result, Tone, View};
+use devosd::{
+    Context, Highlight, HttpRequest, Item, LogLevel, PluginOutput, Result, Section, SettingField,
+    SettingType, Tone,
+};
+
+fn settings_schema() -> Vec<SettingField> {
+    vec![
+        SettingField::new("api_token", "GitHub API token", SettingType::Secret)
+            .required()
+            .with_description(
+                "Personal access token; stored in Windows Credential Manager, never in config.json.",
+            )
+            .with_placeholder("ghp_..."),
+        SettingField::new("username", "GitHub username", SettingType::String)
+            .with_default("octocat")
+            .with_description("User whose profile or repositories are shown.")
+            .with_placeholder("e.g. octocat"),
+        SettingField::new("view", "View", SettingType::Select)
+            .with_default("profile")
+            .with_description("What to display in the OSD sections.")
+            .with_option("profile", "Profile summary")
+            .with_option("repos", "Public repositories"),
+        SettingField::new("account_details", "Account details", SettingType::Bool)
+            .with_default(true)
+            .with_description("Show the extra Account section in profile view (dynamic field)."),
+    ]
+}
 
 fn encode_path_segment(value: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
@@ -93,16 +118,19 @@ fn fetch(ctx: &Context) -> Result<PluginOutput> {
     }
 
     let value = response.json()?;
-    let view = if view_mode == "repos" {
+    let sections = if view_mode == "repos" {
         let repos = value.as_array().cloned().unwrap_or_default();
-        let mut view = View::new().with_summary(
-            format!(
-                "{username}: {} repositories (top {})",
-                repos.len(),
-                repos.len().min(5)
-            ),
-            Tone::Ok,
-        );
+        let mut section = Section::new("Repositories")
+            .with_id("repos")
+            .with_max_rows(5)
+            .with_summary(
+                format!(
+                    "{username}: {} repositories (top {})",
+                    repos.len(),
+                    repos.len().min(5)
+                ),
+                Tone::Ok,
+            );
         for (index, repo) in repos.iter().take(5).enumerate() {
             let name = repo
                 .get("name")
@@ -117,14 +145,14 @@ fn fetch(ctx: &Context) -> Result<PluginOutput> {
                 .and_then(|v| v.as_u64())
                 .map(|id| format!("repo-{id}"))
                 .unwrap_or_else(|| format!("repo-{}", index + 1));
-            view = view.with_item(
+            section = section.with_item(
                 Item::new(name)
                     .id(id)
                     .label(format!("{}", index + 1))
                     .value(format!("{stars} stars")),
             );
         }
-        view
+        vec![section]
     } else {
         let login = value
             .get("login")
@@ -139,7 +167,9 @@ fn fetch(ctx: &Context) -> Result<PluginOutput> {
             .get("followers")
             .and_then(|v| v.as_u64())
             .unwrap_or(0);
-        View::new()
+        let mut sections = vec![Section::new("Profile")
+            .with_id("profile")
+            .with_max_rows(4)
             .with_summary(format!("{name} (@{login})"), Tone::Ok)
             .with_item(
                 Item::new("Public repositories")
@@ -157,10 +187,35 @@ fn fetch(ctx: &Context) -> Result<PluginOutput> {
                     .id("followers")
                     .label("FOLLOWERS")
                     .value(followers.to_string()),
-            )
+            )];
+        if ctx.bool("account_details").unwrap_or(true) {
+            let mut account = Section::new("Account")
+                .with_id("account")
+                .with_max_rows(4);
+            if let Some(created) = value.get("created_at").and_then(|v| v.as_str()) {
+                let date: String = created.chars().take(10).collect();
+                account = account.with_item(Item::new("Member since").id("created").value(date));
+            }
+            if let Some(kind) = value.get("type").and_then(|v| v.as_str()) {
+                account = account.with_item(Item::new("Account type").id("type").value(kind));
+            }
+            if let Some(location) = value
+                .get("location")
+                .and_then(|v| v.as_str())
+                .filter(|location| !location.trim().is_empty())
+            {
+                account = account.with_item(
+                    Item::new("Location").id("location").value(location.to_string()),
+                );
+            }
+            sections.push(account);
+        }
+        sections
     };
 
-    Ok(PluginOutput::new(view).with_next_refresh_seconds(60))
+    Ok(PluginOutput::from_sections(sections)
+        .with_settings_schema(settings_schema())
+        .with_next_refresh_seconds(60))
 }
 
 #[cfg(test)]

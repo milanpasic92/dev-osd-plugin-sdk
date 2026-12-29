@@ -7,11 +7,11 @@ use crate::{Context, PluginOutput, Result, MAX_INPUT_BYTES, MAX_OUTPUT_BYTES};
 /// Runs one `devosd_fetch` cycle.
 ///
 /// Reads the input JSON from plugin memory, builds a [`Context`], calls `fetch`, normalizes and
-/// serializes the output (v2 `{ nextRefreshSeconds?, view }`), and returns a pointer to a v2
+/// serializes the output (v2 `{ nextRefreshSeconds?, view | sections, settingsSchema? }`), and returns a pointer to a v2
 /// output buffer (`[u32 LE length][JSON bytes]`) or `0` on failure.
 ///
-/// `fetch` may return any type convertible into [`PluginOutput`] (for example [`View`] or
-/// [`PluginOutput`]). Errors become a `view.error` output.
+/// `fetch` may return any type convertible into [`PluginOutput`] (for example [`View`],
+/// `Vec<Section>` or [`PluginOutput`]). Errors become a `view.error` output.
 ///
 /// `manifest_anchor` is the embedded manifest static; touching it keeps the manifest bytes in
 /// the compiled WASM data segment where `cargo devosd build` can extract them.

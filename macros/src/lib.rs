@@ -3,7 +3,8 @@
 //! Proc-macro for the DevOsd plugin SDK (plugin model v2).
 //!
 //! Provides `#[devosd::plugin(...)]`: attaches plugin metadata, settings schema, section and
-//! capabilities to a `fn fetch(ctx: &Context) -> Result<View>` (or `PluginOutput`) function,
+//! capabilities to a `fn fetch(ctx: &Context)` returning `Result<View>`, `Result<PluginOutput>`
+//! (with optional sections / `settingsSchema`) or another `Into<PluginOutput>` type,
 //! generates the Manifest v2 JSON from those attributes (single source of truth), embeds it in
 //! the compiled WASM module as marker-delimited data, and exports the WASM v2 symbols
 //! `devosd_alloc`, `devosd_free` and `devosd_fetch`.

@@ -5,7 +5,10 @@
 
 extern crate dev_osd_plugin_sdk as devosd;
 
-use devosd::{Context, Highlight, Item, PluginOutput, Result, Summary, Tone, View};
+use devosd::{
+    Context, Highlight, Item, PluginOutput, Result, Section, SelectOption, SettingField,
+    SettingType, Summary, Tone, View,
+};
 use serde_json::Value;
 
 #[devosd::plugin(
@@ -54,6 +57,28 @@ fn fetch(ctx: &Context) -> Result<PluginOutput> {
     let name = ctx.string("name").unwrap_or("nobody");
     if name == "fail" {
         return Err("requested failure".into());
+    }
+    if name == "sections" {
+        return Ok(PluginOutput::from_sections([
+            Section::new("Profile")
+                .with_id("profile")
+                .with_summary("dynamic output", Tone::Ok)
+                .with_item(Item::new("row one").id("row-1")),
+            Section::new("More")
+                .with_max_rows(2)
+                .with_items((0..4).map(|i| Item::new(format!("more {i}")))),
+        ])
+        .with_settings_schema([
+            SettingField::new("name", "Name", SettingType::String).with_default("Ada"),
+            SettingField::new("mode", "Mode", SettingType::Select)
+                .with_option("open", "Open")
+                .with_option("all", "All")
+                .with_default("open"),
+            SettingField::new("days", "Days", SettingType::Multiselect)
+                .with_options(vec![SelectOption::new("mon", "Monday")])
+                .with_default(serde_json::json!(["mon"])),
+        ])
+        .with_next_refresh_seconds(15));
     }
     let mut view = View::new().with_summary_item(
         Summary::with_tone(format!("name={name}"), Tone::Ok)
@@ -190,6 +215,31 @@ mod tests {
         assert_eq!(value["view"]["items"][0]["highlight"], "ok");
         assert_eq!(value["view"]["items"][0]["changed"], false);
         assert!(value["view"].get("error").is_none());
+    }
+
+    #[test]
+    fn abi_fetch_glue_emits_sections_and_dynamic_settings_schema() {
+        let input = br#"{"settings":{"name":"sections"}}"#;
+        let input_ptr = __devosd_alloc_export(input.len() as i32);
+        assert!(unsafe { devosd::__private::write_buffer(input_ptr, 0, input) });
+        let out_ptr = __devosd_fetch_export(input_ptr, input.len() as i32);
+        __devosd_free_export(input_ptr, input.len() as i32);
+        let value: Value = serde_json::from_str(&read_output(out_ptr)).unwrap();
+        assert_eq!(value["nextRefreshSeconds"], 15);
+        assert!(value.get("view").is_none());
+        let sections = value["sections"].as_array().unwrap();
+        assert_eq!(sections.len(), 2);
+        assert_eq!(sections[0]["id"], "profile");
+        assert_eq!(sections[0]["title"], "Profile");
+        assert_eq!(sections[0]["summary"]["text"], "dynamic output");
+        assert_eq!(sections[0]["items"][0]["id"], "row-1");
+        assert_eq!(sections[1]["maxRows"], 2);
+        assert_eq!(sections[1]["items"].as_array().unwrap().len(), 2);
+        let schema = value["settingsSchema"].as_array().unwrap();
+        assert_eq!(schema.len(), 3);
+        assert_eq!(schema[1]["type"], "select");
+        assert_eq!(schema[1]["options"][1]["value"], "all");
+        assert_eq!(schema[2]["default"], serde_json::json!(["mon"]));
     }
 
     #[test]

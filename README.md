@@ -60,14 +60,14 @@ keys. See [docs/host-functions.md](docs/host-functions.md) and [docs/security.md
 
 | Path | Purpose |
 | --- | --- |
-| `Cargo.toml`, `src/` | SDK crate `dev-osd-plugin-sdk` (MIT): v2 output types (`PluginOutput`, `View`, `Summary`, `Item`, `Tone`, `Highlight`), `Context`, host wrappers, `#[devosd::plugin]` macro re-export, Manifest v2 embedding and WASM v2 exports. |
+| `Cargo.toml`, `src/` | SDK crate `dev-osd-plugin-sdk` (MIT): v2 output types (`PluginOutput`, `View`, `Section`, `Summary`, `Item`, `Tone`, `Highlight`, dynamic `SettingField`/`SettingType`/`SettingOption`), `Context`, host wrappers, `#[devosd::plugin]` macro re-export, Manifest v2 embedding and WASM v2 exports. |
 | `macros/` | Proc-macro crate `dev-osd-plugin-sdk-macros` implementing `#[devosd::plugin]` (metadata, settings schema, Manifest v2 generation, WASM v2 glue). |
 | `manifest/` | Internal shared Manifest v2 settings types + validation used by the SDK and macro. |
 | `cli/` | `cargo devosd` CLI (`cargo-devosd`): `build`, `validate` (WASM + web manifests), `new`, `init`. |
 | `schema/plugin.schema.json` | Verbatim copy of the canonical Manifest v2 schema from the core repo; embedded by the CLI. |
 | `templates/minimal/` | WASM plugin project template used by `cargo devosd new` / `init`. |
 | `templates/web/` | Static web plugin template (`devosd-plugin.json` + `web/`). |
-| `examples/hello/` | WASM example: HTTP + secret/string/select settings, v2 view output. |
+| `examples/hello/` | WASM example: HTTP + secret/string/select settings, multi-section output and dynamic `settingsSchema`. |
 | `examples/web-panel/` | Static web example: bridge storage/secret/log/openExternal + separate settings page. |
 | `docs/` | Author documentation: getting started, ABI, manifest, host functions/bridge, security, troubleshooting. |
 | `rust-toolchain.toml` | Pins Rust 1.100.0 and the `wasm32-unknown-unknown` target. |
@@ -87,10 +87,13 @@ keys. See [docs/host-functions.md](docs/host-functions.md) and [docs/security.md
   exports `memory`, `devosd_alloc`, `devosd_free`, `devosd_fetch`; imports (module `devosd` only)
   `http_request`, `secret_get`, `log`. Manifest `devosd-plugin.json` is generated from
   `#[devosd::plugin(...)]` attributes, embedded in the WASM module and extracted/validated by
-  `cargo devosd build`. Output JSON `{ "nextRefreshSeconds"?, "view": { "summary"?, "items"?, "error"? } }`
-  with host-clamped refresh interval (default 60 s, 5–3600 s), stable item `id` auto change
-  detection, `tone`/`highlight`/`changed` markers; items capped at `min(section.maxRows, 64)`, text
-  120/label 32/value 120/error 240, output/input 64 KiB, code 16 MiB, memory 64 MiB, fetch 30 s.
+  `cargo devosd build`. Output JSON `{ "nextRefreshSeconds"?, "view": {...} }` (single section) or
+  `{ "nextRefreshSeconds"?, "sections": [...], "settingsSchema"?: [...] }` (ABI 2.x additive:
+  1–16 sections, dynamic settings form replacing manifest `settings` UI; manifest settings stay
+  bootstrap/fallback), with host-clamped refresh interval (default 60 s, 5–3600 s), stable item
+  `id` auto change detection (namespaced per section), `tone`/`highlight`/`changed` markers; items
+  capped at `min(section.maxRows, 64)`, section title 64, text 120/label 32/value 120/error 240,
+  0–64 settings fields, output/input 64 KiB, code 16 MiB, memory 64 MiB, fetch 30 s.
 - **Web (`runtime: "web"`):** static `web/` package (`entry: "web/index.html"`, optional
   `settingsEntry` e.g. `"web/settings.html"`), Manifest v2 with `capabilities.secrets` only
   (`http` rejected), `section: { title, height }`; no build step; served at
