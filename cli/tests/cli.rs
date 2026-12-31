@@ -130,6 +130,11 @@ fn validate_rejects_invalid_manifests_with_clear_errors() {
             Box::new(|m| m["id"] = json!("Bad_Id")),
             "id",
         ),
+        (
+            "invalid wasm settingsEntry",
+            Box::new(|m| m["settingsEntry"] = json!("web/../settings.html")),
+            "settingsEntry",
+        ),
     ];
     for (name, mutate, expected) in cases {
         let mut manifest = valid_manifest();
@@ -171,6 +176,37 @@ fn validate_accepts_valid_web_manifest() {
         "section": { "title": "Web Demo", "height": 480 }
     });
     let path = temp.path().join("web-manifest.json");
+    std::fs::write(&path, serde_json::to_string_pretty(&manifest).unwrap()).unwrap();
+    let out = run_in(temp.path(), &["validate", path.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn validate_accepts_wasm_manifest_with_settings_entry() {
+    let temp = tempfile::tempdir().unwrap();
+    let manifest = json!({
+        "id": "wasm-demo",
+        "name": "WASM Demo",
+        "version": "1.0.0",
+        "apiVersion": "^2.0.0",
+        "description": "WASM plugin with custom settings page",
+        "author": "tester",
+        "license": "MIT",
+        "homepage": "https://example.com/wasm-demo",
+        "runtime": "wasm",
+        "entry": "plugin.wasm",
+        "settingsEntry": "web/settings.html",
+        "capabilities": { "http": ["api.example.com"], "secrets": ["api_token"] },
+        "settings": [
+            { "key": "api_token", "label": "Token", "type": "secret", "required": true }
+        ],
+        "section": { "title": "WASM Demo", "maxRows": 5 }
+    });
+    let path = temp.path().join("wasm-settings-manifest.json");
     std::fs::write(&path, serde_json::to_string_pretty(&manifest).unwrap()).unwrap();
     let out = run_in(temp.path(), &["validate", path.to_str().unwrap()]);
     assert!(

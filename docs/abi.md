@@ -7,9 +7,10 @@ If the two ever differ, the core contract wins. Web plugins (`runtime: "web"`) d
 WASM ABI; see [Manifest reference](manifest.md) and [Host functions](host-functions.md) for the
 WebView2/web bridge runtime.
 
-**ABI 2.x additive extensions:** multi-section output (`sections`) and dynamic settings
-(`settingsSchema`) are additive to WASM v2 output JSON. Host ABI version stays `2.0.0`, manifest
-`apiVersion: "^2.0.0"` stays valid, and existing `view`-only plugins keep working unchanged.
+**ABI 2.x additive extensions:** multi-section output (`sections`), collapsible sections
+(`Section.collapsed`) and dynamic settings (`settingsSchema`) are additive to WASM v2 output JSON.
+Host ABI version stays `2.0.0`, manifest `apiVersion: "^2.0.0"` stays valid, and existing
+`view`-only plugins keep working unchanged.
 
 ## Module requirements
 
@@ -74,6 +75,12 @@ converts into `PluginOutput`) and never touch raw WASM glue.
 - `secret` fields are never included; read them with `secret_get(name)`.
 - Input JSON is capped at 64 KiB (oversized input is a configuration error and the plugin is not
   invoked).
+- When the WASM manifest declares `settingsEntry` (custom settings page, see
+  [Manifest reference](manifest.md)), the `settings` object contains the plugin's stored
+  non-secret settings object from `plugins.<id>.settings` (all keys written through the host bridge
+  `settings.set`, plus defaults/validation of manifest-declared fields; missing stored settings →
+  `{}`) instead of only the strict manifest field set. Plugins without `settingsEntry` keep the
+  existing strict manifest-input behavior. Secrets remain accessible only via `secret_get`.
 
 ## Output JSON (`view` or `sections`, `settingsSchema`, `nextRefreshSeconds`)
 
@@ -122,6 +129,7 @@ Section = {
   "id"?: string,                         // optional stable id 1..64, [A-Za-z0-9._-]
   "title": string,                       // required, 1..64 Unicode scalar values
   "maxRows"?: integer,                   // optional 1..=64; default = manifest section.maxRows
+  "collapsed"?: boolean,                 // optional; default false (initial collapsed state)
   "summary"?: { "text": string, "tone"?: Tone, "changed"?: boolean, "highlight"?: Highlight },
   "items"?: [ Item ],                    // same Item shape/limits as view
   "error"?: string                       // max 240 chars; non-empty after trim => section error state
@@ -159,6 +167,7 @@ Multi-section example:
       "id": "tasks",
       "title": "Tasks",
       "maxRows": 5,
+      "collapsed": true,
       "summary": { "text": "2 open tasks", "tone": "ok" },
       "items": [{ "id": "task-123", "text": "Fix tray menu", "value": "Fri" }]
     },
@@ -221,6 +230,15 @@ Output rules (contract §4.3 + ABI 2.x additive extensions):
     refresh, while other sections and `nextRefreshSeconds` still render/honor normally.
   - Per-section `summary`/`items` have the same shape, normalization, limits, ordering, stable-id
     auto change tracking (first-wins duplicate ids) and error handling as `view`.
+  - `collapsed` is optional (default `false`; non-boolean → `false`) and sets the initial collapsed
+    state on first render. Every host-rendered plugin section header (single `view` section uses
+    the manifest title; `sections` use each section title) is clickable with a small arrow
+    (`▾` expanded / `▸` collapsed) next to `--- <title> ---`; clicking toggles that section for
+    the session. Collapsed hides the section's summary, items and scroll box while keeping the
+    compact header; expanded restores them. A non-empty section/view `error` is still rendered as
+    an error line even when collapsed (with the arrow usable). The host remembers the user's
+    toggle per section (key: plugin id + sectionKey + occurrence index) across refreshes in the
+    session; new section keys use the output default. Budget/change tracking is unaffected.
 - `label`, `text`, `value` (and section titles/errors) are plain text; the host normalizes
   newlines/control characters (and U+2028/U+2029) to spaces and truncates at the limits above.
   An item whose text is empty after normalization is invalid output (the SDK drops it instead).
@@ -284,9 +302,10 @@ Output rules (contract §4.3 + ABI 2.x additive extensions):
 - `View { summary: Option<Summary>, items: Vec<Item>, error: Option<String> }` with builders
   `with_summary(text, Tone)`, `with_summary_item(Summary)`, `with_item(Item)`,
   `with_items(...)`, `with_error(...)`, `from_error(...)`.
-- `Section { id, title, max_rows, summary, items, error }` (`maxRows` on the wire) with
-  `Section::new(title)`, `Section::from_error(title, message)` and builders `.with_id(id)`,
-  `.with_max_rows(rows)`, `.with_summary(text, Tone)`, `.with_summary_item(Summary)`,
+- `Section { id, title, max_rows, collapsed, summary, items, error }` (`maxRows` on the wire,
+  `collapsed` serialized as a boolean defaulting to `false`) with `Section::new(title)`,
+  `Section::from_error(title, message)` and builders `.with_id(id)`, `.with_max_rows(rows)`,
+  `.with_collapsed(bool)`, `.with_summary(text, Tone)`, `.with_summary_item(Summary)`,
   `.with_item(Item)`, `.with_items(...)`, `.with_error(message)`.
 - `SettingField`, `SettingType`, `SettingOption` (alias `SelectOption`) mirror the manifest
   `settings` shape (re-exported from the shared manifest crate): `SettingField::new(key, label,
@@ -307,10 +326,16 @@ Output rules (contract §4.3 + ABI 2.x additive extensions):
 - Before serializing, the SDK normalizes control chars/newlines to spaces, truncates
   text/label/value/error/title to 120/32/120/240/64 scalar values, drops items with empty text
   after normalization, keeps stable item ids only if valid/unique (first wins, invalid/duplicate
-  → `None`), drops invalid section ids, caps items to `min(maxRows, 64)` (per section, using the
+  → `None`), drops invalid section ids, normalizes `Section.collapsed` to `false` when a
+  non-boolean wire value is deserialized, caps items to `min(maxRows, 64)` (per section, using the
   section's `maxRows` when effective or the default `max_rows`), ignores `maxRows` zero/absent
   (falls back to the default) and clamps `> 64` to `64`, clears a section error that is empty
   after trim, and clamps `nextRefreshSeconds` to `5..=3600`.
+- WASM custom settings pages: manifest `settingsEntry` and the `settings.get`/`settings.set`/
+  `http.request` bridge ops used by the separate settings page are host/WebView2-bridge features
+  (see [Manifest reference](manifest.md) and [Host functions](host-functions.md)); the Rust SDK
+  only generates the manifest `settingsEntry` field (via `settings_entry = "web/settings.html"`)
+  and the `Section.collapsed` output type. No SDK Rust API wraps the settings-page bridge ops.
 - SDK output validation is deterministic and keeps the emitted JSON valid: `PluginOutput::to_json`
   replaces invalid output — both/neither `view`/`sections`, empty or >16 `sections`, empty
   section title after normalization, or an invalid/duplicate-key `settingsSchema` (field rules
@@ -330,6 +355,7 @@ Output rules (contract §4.3 + ABI 2.x additive extensions):
 | Section `title` | 1..64 Unicode scalar values | Normalized/truncated at a char boundary; empty after normalization → invalid output. |
 | Section `id` | optional 1..64 ASCII `[A-Za-z0-9._-]` | Invalid ignored; change-tracking namespace (`id` else `title`). |
 | Section `maxRows` | optional integer (1..=64) | Absent/non-integer/`<= 0` → manifest `section.maxRows`; `> 64` clamps to 64. |
+| Section `collapsed` | optional boolean (default `false`) | Non-boolean → `false`; initial collapsed state; host remembers user toggles per section across refreshes. |
 | Items (`view.items`, `sections[].items`) | `min(maxRows, 64)` (per section) | Excess items discarded without validation; hard cap 64. |
 | Summary/item text | 120 Unicode scalar values | Truncated at a char boundary; control chars/newlines normalized. |
 | Item label / value | 32 / 120 Unicode scalar values | Truncated; control chars/newlines normalized. |

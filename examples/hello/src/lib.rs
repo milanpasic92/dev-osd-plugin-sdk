@@ -191,7 +191,8 @@ fn fetch(ctx: &Context) -> Result<PluginOutput> {
         if ctx.bool("account_details").unwrap_or(true) {
             let mut account = Section::new("Account")
                 .with_id("account")
-                .with_max_rows(4);
+                .with_max_rows(4)
+                .with_collapsed(true);
             if let Some(created) = value.get("created_at").and_then(|v| v.as_str()) {
                 let date: String = created.chars().take(10).collect();
                 account = account.with_item(Item::new("Member since").id("created").value(date));

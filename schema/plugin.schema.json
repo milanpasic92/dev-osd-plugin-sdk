@@ -114,7 +114,7 @@
     },
     "settings": {
       "type": "array",
-      "description": "Ordered settings fields rendered by the host Plugins settings UI for both runtimes (default []). Keys must be unique within the manifest; secret setting keys must also appear in capabilities.secrets.",
+      "description": "Ordered settings fields rendered by the host Plugins settings UI for both runtimes (default []); omitted/hidden when a separate settings page is declared (`settingsEntry`), while required secret pre-checks still apply. Keys must be unique within the manifest; secret setting keys must also appear in capabilities.secrets.",
       "default": [],
       "items": {
         "$ref": "#/$defs/settingField"
@@ -145,8 +145,7 @@
           "section": {
             "$ref": "#/$defs/sectionWasm"
           }
-        },
-        "not": { "required": ["settingsEntry"] }
+        }
       }
     },
     {
@@ -160,6 +159,9 @@
             "type": "string",
             "const": "web/index.html",
             "description": "Web runtime entry file; must be the literal \"web/index.html\"."
+          },
+          "settingsEntry": {
+            "not": { "const": "web/index.html" }
           },
           "capabilities": {
             "type": "object",
@@ -179,11 +181,10 @@
   "$defs": {
     "settingsEntry": {
       "type": "string",
-      "description": "Web runtime only (forbidden for runtime \"wasm\"): relative path under web/ to the separate settings page, e.g. \"web/settings.html\". Must end in .html, resolve under web/ with no traversal or hidden segments, exist as a regular file, and differ from entry. Limit is 240 UTF-8 bytes relative to the plugin root; the schema restricts path characters to ASCII so maxLength 240 equals bytes (the host additionally rejects Windows-reserved device names and segments ending in dot/space).",
+      "description": "Optional for BOTH runtimes (web and wasm): relative path under web/ to the separate settings page, e.g. \"web/settings.html\". Must end in .html, resolve under web/ with no traversal or hidden segments, exist as a regular file, and differ from entry (for web that means not \"web/index.html\"; for wasm entry stays \"plugin.wasm\"). A wasm package may include an optional web/ directory containing settings assets only, subject to the existing package size/file limits. Limit is 240 UTF-8 bytes relative to the plugin root; the schema restricts path characters to ASCII so maxLength 240 equals bytes (the host additionally rejects Windows-reserved device names and segments ending in dot/space).",
       "minLength": 10,
       "maxLength": 240,
-      "pattern": "^web/(?:[^./\\\\:<>\"|?*\\u0000-\\u001F\\u007F-\\uFFFF][^/\\\\:<>\"|?*\\u0000-\\u001F\\u007F-\\uFFFF]*/)*[^./\\\\:<>\"|?*\\u0000-\\u001F\\u007F-\\uFFFF][^/\\\\:<>\"|?*\\u0000-\\u001F\\u007F-\\uFFFF]*\\.html$",
-      "not": { "const": "web/index.html" }
+      "pattern": "^web/(?:[^./\\\\:<>\"|?*\\u0000-\\u001F\\u007F-\\uFFFF][^/\\\\:<>\"|?*\\u0000-\\u001F\\u007F-\\uFFFF]*/)*[^./\\\\:<>\"|?*\\u0000-\\u001F\\u007F-\\uFFFF][^/\\\\:<>\"|?*\\u0000-\\u001F\\u007F-\\uFFFF]*\\.html$"
     },
     "sectionWasm": {
       "type": "object",

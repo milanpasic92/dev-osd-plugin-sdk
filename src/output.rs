@@ -282,7 +282,9 @@ impl View {
 /// Field limits and normalization mirror [`View`] (contract §4.3 / ABI 2.x additive). `id` (when
 /// valid) is the stable change-tracking namespace (`section.id` + item id); otherwise the section
 /// `title` is used. Sections may be given an explicit `max_rows` (clamped to `1..=64`; zero is
-/// ignored and falls back to the manifest `section.maxRows`).
+/// ignored and falls back to the manifest `section.maxRows`). Optional `collapsed` requests the
+/// initial collapsed state (default `false`; non-boolean wire values normalize to `false`); the
+/// host renders a clickable header arrow and remembers user toggles per section for the session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Section {
     /// Optional stable section id (1..64 `[A-Za-z0-9._-]`; change-tracking namespace).
@@ -297,6 +299,10 @@ pub struct Section {
         skip_serializing_if = "Option::is_none"
     )]
     pub max_rows: Option<u32>,
+    /// Initial collapsed state (default `false`; non-boolean wire values deserialize as `false`).
+    /// The host remembers the user's header toggle per section across refreshes in the session.
+    #[serde(default, deserialize_with = "deserialize_collapsed")]
+    pub collapsed: bool,
     /// Optional summary line above this section's scroll box.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<Summary>,
@@ -316,6 +322,7 @@ impl Section {
             id: None,
             title: title.into(),
             max_rows: None,
+            collapsed: false,
             summary: None,
             items: Vec::new(),
             error: None,
@@ -339,6 +346,13 @@ impl Section {
     /// Sets the per-section maximum row count (normalized/clamped to 1..=64).
     pub fn with_max_rows(mut self, max_rows: u32) -> Self {
         self.max_rows = Some(max_rows);
+        self
+    }
+
+    /// Sets whether this section starts collapsed (`collapsed: true` hides its summary, items
+    /// and scroll box behind the clickable header until expanded; visible errors still render).
+    pub fn with_collapsed(mut self, collapsed: bool) -> Self {
+        self.collapsed = collapsed;
         self
     }
 
@@ -614,6 +628,15 @@ fn validate_settings_schema(schema: &[SettingField]) -> Result<(), String> {
     Ok(())
 }
 
+fn deserialize_collapsed<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::Deserialize;
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value.as_bool().unwrap_or(false))
+}
+
 fn normalize_items(items: impl IntoIterator<Item = Item>, limit: usize) -> Vec<Item> {
     let limit = limit.min(MAX_ITEMS);
     let mut seen_ids = BTreeSet::new();
@@ -804,6 +827,7 @@ mod tests {
             Section::new("Open tasks")
                 .with_id("open")
                 .with_max_rows(3)
+                .with_collapsed(true)
                 .with_summary("2 open", Tone::Ok)
                 .with_item(Item::new("Fix tray").id("task-1")),
             Section::from_error("Blocked", "API unreachable"),
@@ -826,10 +850,12 @@ mod tests {
         assert_eq!(value["sections"][0]["id"], "open");
         assert_eq!(value["sections"][0]["title"], "Open tasks");
         assert_eq!(value["sections"][0]["maxRows"], 3);
+        assert_eq!(value["sections"][0]["collapsed"], true);
         assert_eq!(value["sections"][0]["summary"]["tone"], "ok");
         assert_eq!(value["sections"][0]["items"][0]["id"], "task-1");
         assert!(value["sections"][0].get("error").is_none());
         assert_eq!(value["sections"][1]["error"], "API unreachable");
+        assert_eq!(value["sections"][1]["collapsed"], false);
         assert!(value["sections"][1].get("items").is_none());
         assert_eq!(value["settingsSchema"][0]["key"], "api_token");
         assert_eq!(value["settingsSchema"][0]["type"], "secret");
@@ -841,6 +867,38 @@ mod tests {
             value["settingsSchema"][1]["required"], false,
             "required defaults to false and serializes"
         );
+    }
+
+    #[test]
+    fn section_collapsed_wire_default_and_non_bool_normalization() {
+        let default_section: Section = serde_json::from_str(r#"{"title":"Hidden"}"#).unwrap();
+        assert!(!default_section.collapsed);
+        let collapsed: Section =
+            serde_json::from_str(r#"{"title":"Hidden","collapsed":true}"#).unwrap();
+        assert!(collapsed.collapsed);
+        let explicitly_open: Section =
+            serde_json::from_str(r#"{"title":"Open","collapsed":false}"#).unwrap();
+        assert!(!explicitly_open.collapsed);
+        for raw in [
+            r#"{"title":"Bad","collapsed":"yes"}"#,
+            r#"{"title":"Bad","collapsed":1}"#,
+            r#"{"title":"Bad","collapsed":null}"#,
+            r#"{"title":"Bad","collapsed":{}}"#,
+        ] {
+            let section: Section = serde_json::from_str(raw).unwrap();
+            assert!(!section.collapsed, "{raw} must normalize to false");
+        }
+
+        let value: serde_json::Value = serde_json::from_str(
+            &PluginOutput::from_sections([
+                Section::new("Collapsed").with_collapsed(true),
+                Section::new("Expanded"),
+            ])
+            .to_json(5),
+        )
+        .unwrap();
+        assert_eq!(value["sections"][0]["collapsed"], true);
+        assert_eq!(value["sections"][1]["collapsed"], false);
     }
 
     #[test]

@@ -12,7 +12,9 @@
 use proc_macro::TokenStream;
 use proc_macro2::{Literal, Span, TokenStream as TokenStream2};
 use quote::quote;
-use dev_osd_plugin_sdk_manifest::{SettingField, SettingOption, SettingType};
+use dev_osd_plugin_sdk_manifest::{
+    validate_settings_entry, SettingField, SettingOption, SettingType,
+};
 use serde_json::Value;
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
@@ -353,6 +355,7 @@ struct PluginArgs {
     homepage_span: Span,
     api_version: String,
     api_version_span: Span,
+    settings_entry: Option<(String, Span)>,
     section_title: Option<(String, Span)>,
     section_max_rows: Option<(u64, Span)>,
     http: Vec<(String, Span)>,
@@ -369,6 +372,7 @@ impl Parse for PluginArgs {
         let mut license = None;
         let mut homepage = None;
         let mut api_version: Option<(String, Span)> = None;
+        let mut settings_entry = None;
         let mut section_title = None;
         let mut section_max_rows = None;
         let mut http: Option<Vec<(String, Span)>> = None;
@@ -382,7 +386,7 @@ impl Parse for PluginArgs {
             let attr_name = attr.to_string();
             match attr_name.as_str() {
                 "id" | "name" | "description" | "author" | "license" | "homepage"
-                | "api_version" => {
+                | "api_version" | "settings_entry" => {
                     input.parse::<Token![=]>()?;
                     let lit: LitStr = input.parse()?;
                     let value = (lit.value(), lit.span());
@@ -403,6 +407,14 @@ impl Parse for PluginArgs {
                         }
                         "api_version" => {
                             set_plugin_attr(&mut api_version, value, attr_span, "api_version")?
+                        }
+                        "settings_entry" => {
+                            set_plugin_attr(
+                                &mut settings_entry,
+                                value,
+                                attr_span,
+                                "settings_entry",
+                            )?
                         }
                         _ => unreachable!(),
                     }
@@ -524,6 +536,7 @@ impl Parse for PluginArgs {
             homepage_span,
             api_version,
             api_version_span,
+            settings_entry,
             section_title,
             section_max_rows,
             http: http.unwrap_or_default(),
@@ -680,6 +693,11 @@ fn validate_args(args: &PluginArgs, version: &str) -> syn::Result<String> {
             "api_version must be a non-empty SemVer range string (max 64 chars)",
         ));
     }
+    if let Some((path, path_span)) = &args.settings_entry {
+        if let Err(message) = validate_settings_entry(path, "plugin.wasm") {
+            return Err(syn::Error::new(*path_span, message));
+        }
+    }
     let (section_title, section_title_span) = args.section_title.as_ref().ok_or_else(|| {
         syn::Error::new(
             Span::call_site(),
@@ -816,8 +834,13 @@ fn validate_args(args: &PluginArgs, version: &str) -> syn::Result<String> {
         .collect::<Vec<_>>()
         .join(",");
 
+    let settings_entry_json = match &args.settings_entry {
+        Some((path, _)) => format!(",\"settingsEntry\":{}", jstr(path)),
+        None => String::new(),
+    };
+
     let manifest = format!(
-        "{{\"id\":{},\"name\":{},\"version\":{},\"apiVersion\":{},\"description\":{},\"author\":{},\"license\":{},\"homepage\":{},\"runtime\":\"wasm\",\"entry\":\"plugin.wasm\",\"capabilities\":{{\"http\":[{}],\"secrets\":[{}]}},\"settings\":[{}],\"section\":{{\"title\":{},\"maxRows\":{}}}}}",
+        "{{\"id\":{},\"name\":{},\"version\":{},\"apiVersion\":{},\"description\":{},\"author\":{},\"license\":{},\"homepage\":{},\"runtime\":\"wasm\",\"entry\":\"plugin.wasm\"{},\"capabilities\":{{\"http\":[{}],\"secrets\":[{}]}},\"settings\":[{}],\"section\":{{\"title\":{},\"maxRows\":{}}}}}",
         jstr(&args.id),
         jstr(&args.name),
         jstr(version),
@@ -826,6 +849,7 @@ fn validate_args(args: &PluginArgs, version: &str) -> syn::Result<String> {
         jstr(&args.author),
         jstr(&args.license),
         jstr(&args.homepage),
+        settings_entry_json,
         http_json,
         secrets_json,
         settings_json,
@@ -848,6 +872,7 @@ fn validate_args(args: &PluginArgs, version: &str) -> syn::Result<String> {
 ///     api_version = "^2.0.0",
 ///     section(title = "My Plugin", max_rows = 5),
 ///     http = ["api.example.com"],
+///     settings_entry = "web/settings.html",
 ///     secrets = ["api_token"],
 ///     settings = [
 ///         secret(key = "api_token", label = "API token", required, placeholder = "token"),
@@ -1001,6 +1026,55 @@ mod tests {
         let attr = BASE.replace("api_version = \"^2.0.0\", ", "");
         let manifest = manifest_for(&attr).unwrap();
         assert!(manifest.contains("\"apiVersion\":\"^2.0.0\""));
+    }
+
+    #[test]
+    fn accepts_optional_settings_entry_for_wasm() {
+        let manifest = manifest_for(BASE).unwrap();
+        assert!(!manifest.contains("\"settingsEntry\""));
+
+        let attr = BASE.replace(
+            "section(",
+            "settings_entry = \"web/settings.html\", section(",
+        );
+        let manifest = manifest_for(&attr).unwrap();
+        assert!(manifest.contains("\"entry\":\"plugin.wasm\""));
+        assert!(manifest.contains("\"settingsEntry\":\"web/settings.html\""));
+
+        let nested = BASE.replace(
+            "section(",
+            "settings_entry = \"web/pages/settings.html\", section(",
+        );
+        assert!(manifest_for(&nested).is_ok());
+
+        let duplicate = BASE.replace(
+            "section(",
+            "settings_entry = \"web/a.html\", settings_entry = \"web/b.html\", section(",
+        );
+        assert!(parse_err(&duplicate).contains("duplicate plugin attribute 'settings_entry'"));
+    }
+
+    #[test]
+    fn rejects_invalid_settings_entry_paths() {
+        for (path, needle) in [
+            ("settings.html", "path under \"web/\""),
+            ("web/settings.htm", "must end in .html"),
+            ("web/../settings.html", "traversal"),
+            ("web/.hidden.html", "hidden path segment"),
+            ("web/CON.html", "reserved Windows device name"),
+            ("web/settings.html ", "must end in .html"),
+            ("web/settings /page.html", "trailing dot or space"),
+        ] {
+            let attr = BASE.replace(
+                "section(",
+                &format!("settings_entry = \"{path}\", section("),
+            );
+            let error = manifest_err(&attr);
+            assert!(
+                error.contains(needle),
+                "path {path:?}: error {error:?} missing {needle:?}"
+            );
+        }
     }
 
     #[test]

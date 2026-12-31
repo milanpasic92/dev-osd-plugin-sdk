@@ -32,7 +32,7 @@ are rejected.
 | `homepage` | string | yes | `https://…` homepage or repository URL (max 300 chars, no whitespace). |
 | `runtime` | string | yes | `"wasm"` or `"web"`. |
 | `entry` | string | yes | `"plugin.wasm"` for `wasm`; `"web/index.html"` for `web`. Any other value is rejected. |
-| `settingsEntry` | string | no | **Web runtime only** (forbidden for `wasm`): relative path under `web/` ending in `.html` (e.g. `"web/settings.html"`), no traversal/hidden segments, must be a regular file different from `entry`; enables **Open settings** and a separate host-owned WebView2 settings window. |
+| `settingsEntry` | string | no | Optional separate settings page for **both** `web` and `wasm`: relative path under `web/` ending in `.html` (e.g. `"web/settings.html"`), no traversal/hidden/empty segments, ASCII path chars, ≤ 240 UTF-8 bytes, no Windows-reserved names or trailing dot/space, must be a regular file and differ from `entry` (for web `entry` is `"web/index.html"`, so that path is rejected; for WASM `entry` stays `"plugin.wasm"` and the package may include an optional `web/` directory with settings assets). Enables **Open settings** and a separate host-owned WebView2 settings window. When present, the Plugins tab shows **Open settings** and does not render the host flat settings form for that plugin. |
 | `capabilities` | object | yes | Runtime-specific: `wasm` = `{ "http": [hostnames], "secrets": [names] }` (both arrays required, may be empty); `web` = `{ "secrets": [names] }` only (`http` rejected). |
 | `settings` | array | no | Ordered setting field definitions (default `[]`); keys must be unique. Bootstrap/fallback settings UI schema — a WASM plugin's dynamic runtime `settingsSchema` output replaces it as the effective settings form (see below). |
 | `section` | object | yes | Runtime-specific: `wasm` = `{ "title": string, "maxRows": integer 1–64 }`; `web` = `{ "title": string, "height": integer 160–1200 }`. For WASM, `section` also supplies the default `maxRows` fallback for `view` and for `sections[]` entries without an effective `maxRows`. |
@@ -108,6 +108,24 @@ invoke the plugin and shows a configuration error in its section (WASM) or panel
 bridge storage (`%APPDATA%\DevOsd\plugin-data\<id>\storage.json`) is separate from the settings
 form.
 
+### Custom settings page (`settingsEntry`, both runtimes)
+
+A `web` **or** `wasm` plugin may declare `settingsEntry` (for example `"web/settings.html"`). The
+Plugins tab then shows **Open settings**, which opens a separate host-owned WebView2 window on the
+plugin virtual origin `https://plugin.devosd.example/` mapped to `<plugin>/web` (same per-plugin
+profile, bridge shim/origin checks and lockdown as a web panel). The main flow is unchanged for
+WASM (`entry` is still `"plugin.wasm"` and the host-drawn OSD sections come from `devosd_fetch`)
+and the package may include an optional `web/` directory containing only the settings page assets.
+When `settingsEntry` is present the host does not render its flat settings form for that plugin;
+`settings` may still hold bootstrap fields (for example a required `secret` such as an API token,
+used for host pre-invoke validation).
+
+The settings page uses the `window.devosd` bridge (`plugin.info`, `storage.*`, `secret.*`, `log`,
+`open_external`) plus the host-side `settings.get`, `settings.set` and `http.request` ops that are
+provided by the host/WebView2 bridge for settings pages (the Rust SDK does not implement a bridge
+runtime; it only emits the manifest `settingsEntry` field and `Section.collapsed` output). See
+[Host functions](host-functions.md) and [`abi.md`](abi.md).
+
 ### Manifest `settings` vs dynamic `settingsSchema` (WASM)
 
 For WASM plugins the manifest `settings` array is the **bootstrap/fallback** settings schema:
@@ -143,7 +161,10 @@ WASM (`runtime: "wasm"`):
 - `title`: rendered by the host as `--- <title> ---` (1–64 chars).
 - `maxRows`: default and fallback row cap `1–64` for `view.items` and for `sections[]` entries
   that do not return an effective `maxRows`. A plugin may return `view` (single section) or
-  `sections` (1–16 sections, each with optional `title`/`maxRows` override; see [`abi.md`](abi.md)).
+  `sections` (1–16 sections, each with optional `title`/`maxRows`/`collapsed` override; see
+  [`abi.md`](abi.md)). `Section.collapsed` (optional boolean, default `false`) sets the initial
+  collapsed state of a section header; the host remembers user toggles per section for the
+  session.
 
 Web (`runtime: "web"`):
 
@@ -184,6 +205,8 @@ Attribute reference (`#[devosd::plugin(...)]` for WASM plugins):
 
 - Required metadata: `id`, `name`, `description`, `author`, `license`, `homepage`, `section(title = "...", max_rows = N)`.
 - `api_version = "..."` defaults to `^2.0.0`.
+- `settings_entry = "web/settings.html"`: optional custom settings page for the WASM plugin
+  (manifest `settingsEntry`). Same `web/...html` path rules as web plugins; compile-checked.
 - `http = [...]`, `secrets = [...]`: capability lists (exact lowercase hostnames / secret names).
 - Entry kinds: `string(...)`, `secret(...)`, `bool(...)`, `number(...)`, `select(...)`,
   `multiselect(...)`, `list(...)`.
@@ -194,23 +217,28 @@ Attribute reference (`#[devosd::plugin(...)]` for WASM plugins):
   `select`/`multiselect`, the default must be declared option values (compile error otherwise).
 - `options = [("value", "label"), ...]`: required and non-empty for `select`/`multiselect`,
   forbidden for other types; values must be unique.
-- The macro emits `runtime: "wasm"`, `entry: "plugin.wasm"` and `section: { title, maxRows }`
-  (no `refreshSeconds`, no `settingsEntry`).
+- The macro emits `runtime: "wasm"`, `entry: "plugin.wasm"`, optional `settingsEntry` (only when
+  `settings_entry = "..."` is given) and `section: { title, maxRows }` (no `refreshSeconds`).
 
 Compile-time checks in the macro/shared validation: id pattern, name/description/author/license/
 homepage lengths and homepage `https://`, setting key pattern and uniqueness, label/description/
 placeholder/option lengths and placeholder type rule, duplicate option values, option/default
 membership, `secret` default forbidden, section title/maxRows range, hostname and secret name
-patterns, duplicate capabilities.
+patterns, duplicate capabilities, and `settings_entry` path rules (under `web/`, `.html`, ≤ 240
+bytes, no traversal/hidden/empty segments, ASCII path characters, no trailing dot/space, no
+reserved Windows names, and differing from `entry` (`"plugin.wasm"` for the wasm macro, so
+`web/index.html` is only rejected for web manifests whose entry is `web/index.html`)).
 
 Validation by `cargo devosd validate` / `cargo devosd build` adds host-level checks on top of the
 JSON Schema: `apiVersion` must parse as a node-semver range and match ABI `2.0.0` (v1 ranges are
 rejected with `(ABI v1 removed)`), `version` must be valid SemVer, settings keys must be unique,
 secret fields must not have a default and their keys must be declared in `capabilities.secrets`,
 option values must be unique, select/multiselect defaults must belong to options, `refreshSeconds`
-is rejected with a legacy message, and capability names must not contain duplicates. The same
-validator accepts web-runtime manifests (schema enforces `entry: "web/index.html"`,
-`capabilities.http` rejected, `section.height`, web-only `settingsEntry`).
+is rejected with a legacy message, capability names must not contain duplicates, and
+`settingsEntry` path rules are enforced (same shared validator as the macro). The same validator
+accepts web-runtime manifests (schema enforces `entry: "web/index.html"`,
+`capabilities.http` rejected, `section.height`) and now accepts optional `settingsEntry` for WASM
+as well as web.
 
 ## Example (generated `examples/hello/dist/devosd-plugin.json`)
 
@@ -299,3 +327,8 @@ validator accepts web-runtime manifests (schema enforces `entry: "web/index.html
 Packaged web layout: `devosd-plugin.json` + `web/index.html` (+ optional `web/settings.html` and
 other static assets under `web/`). Only regular files under `web/` are mapped and served on
 `https://plugin.devosd.example/`; the manifest is never served to the page.
+
+Packaged WASM layout with `settingsEntry`: `devosd-plugin.json` + `plugin.wasm` (+ optional `web/`
+directory with the settings page and its static assets only, subject to the existing package
+size/file limits). The same `web/...html` `settingsEntry` rules apply; `entry` remains
+`"plugin.wasm"`. See [Getting started](getting-started.md#6-publish-to-github).
